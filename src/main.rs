@@ -1,30 +1,18 @@
-// LGKeys 0.1 - portable controls for LGTV Companion Device1.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 use std::{
     path::Path,
     process::{Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::Receiver,
     thread,
     time::{Duration, Instant},
 };
 
 const DEVICE: &str = "Device1";
+const PRESETS: [u8; 5] = [0, 25, 50, 75, 100];
 // US top row, left to right. VK_OEM_3 = grave/tilde, 0x30..39 = regular digits.
 const KEYS: &[u32; 11] = &[
     0xc0, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30,
-];
-const LABELS: &[&str; 11] = &[
-    "grave (~)",
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "0",
 ];
 fn value(slot: usize) -> u8 {
     (slot * 10) as u8
@@ -86,7 +74,8 @@ fn invoke(exe: &Path, level: Option<u8>) -> Result<String, String> {
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     // Luna writes have no useful acknowledgement. Verification always uses a separate query.
-    if !out.status.success() && !(level.is_some() && text.contains("Cannot relay luna response")) {
+    let luna_write = level.is_some() && text.contains("Cannot relay luna response");
+    if !out.status.success() && !luna_write {
         return Err(format!("LGTVcli exited with {}", out.status));
     }
     Ok(text)
@@ -109,122 +98,95 @@ fn verify(exe: &Path, target: u8) -> Result<u8, String> {
     result
 }
 
-fn worker(exe: &Path, queue: Receiver<usize>, active: usize) {
-    match read(exe) {
-        Ok(level) => println!("Current brightness: {level} / 100. Ready."),
-        Err(e) => println!("Initial check: {e} You can retry with a preset."),
+// The UI assigns a revision to each request. Only the latest reply can update it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Request {
+    revision: usize,
+    target: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Status {
+    Reading,
+    Preview,
+    Applying,
+    Ready,
+    Mismatch(u8),
+    Unavailable,
+}
+
+struct Panel {
+    revision: usize,
+    level: Option<u8>,
+    status: Status,
+}
+
+impl Panel {
+    fn new() -> Self {
+        Self {
+            revision: 0,
+            level: None,
+            status: Status::Reading,
+        }
     }
-    let mut seen = [false; 11];
-    while let Ok(mut slot) = queue.recv() {
-        // Never replay old presets after slow network calls.
+
+    fn preview(&mut self, level: u8) {
+        self.revision = self.revision.wrapping_add(1);
+        self.level = Some(level);
+        self.status = Status::Preview;
+    }
+
+    fn request(&mut self, target: Option<u8>) -> Request {
+        self.revision = self.revision.wrapping_add(1);
+        if let Some(v) = target {
+            self.level = Some(v);
+            self.status = Status::Applying;
+        } else {
+            self.status = Status::Reading;
+        }
+        Request {
+            revision: self.revision,
+            target,
+        }
+    }
+
+    fn finish(&mut self, revision: usize, actual: Option<u8>) -> bool {
+        if revision != self.revision {
+            return false;
+        }
+        self.status = match (actual, self.level, self.status) {
+            (None, _, _) => Status::Unavailable,
+            (Some(v), Some(wanted), Status::Applying) if v != wanted => Status::Mismatch(wanted),
+            _ => Status::Ready,
+        };
+        self.level = actual;
+        true
+    }
+}
+
+fn worker(exe: &Path, queue: Receiver<Request>, reply: impl Fn(usize, Option<u8>)) {
+    while let Ok(mut request) = queue.recv() {
+        // Drop superseded presets. A pending refresh must never cancel a write.
         while let Ok(newer) = queue.try_recv() {
-            slot = newer;
+            request = Request {
+                revision: newer.revision,
+                target: newer.target.or(request.target),
+            };
         }
-        let target = value(slot);
-        let label = LABELS[slot];
-        println!("Ctrl+Alt+{label}  ->  {target}");
-        if let Err(e) = invoke(exe, Some(target)) {
-            println!("  ERROR   {e}");
-            continue;
-        }
-        match verify(exe, target) {
-            Ok(v) if v == target => {
-                seen[slot] = true;
-                let n = seen.iter().filter(|&&b| b).count();
-                println!("  OK      TV reports {v} / 100     [{n}/{active} active keys verified]");
-            }
-            Ok(v) => println!(
-                "  CHECK   Requested {target}, TV reports {v}. Check Energy Saving and picture mode."
-            ),
-            Err(e) => println!("  CHECK   Sent {target}, unable to verify. {e}"),
-        }
+        let result = match request.target {
+            Some(target) => invoke(exe, Some(target)).and_then(|_| verify(exe, target)),
+            None => read(exe),
+        };
+        reply(request.revision, result.ok());
     }
 }
 
 #[cfg(windows)]
-mod win {
-    use super::*;
-    use std::{env, io, path::PathBuf, ptr::null_mut};
-    use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{
-            RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
-        },
-        WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY},
-    };
-    const BASE: i32 = 0x4700;
-    struct Hotkeys(Vec<i32>);
-    impl Drop for Hotkeys {
-        fn drop(&mut self) {
-            for &id in &self.0 {
-                unsafe {
-                    UnregisterHotKey(null_mut(), id);
-                }
-            }
-        }
-    }
-    pub fn run() -> Result<(), String> {
-        let path = PathBuf::from(
-            env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()),
-        )
-        .join("LGTV Companion")
-        .join("LGTVcli.exe");
-        println!("LGKeys  /  LGTV Companion  /  Device1\n");
-        if !path.is_file() {
-            return Err(format!(
-                "Missing {}. Check LGTV Companion installation.",
-                path.display()
-            ));
-        }
-        let mut registered = Hotkeys(Vec::new());
-        println!("Hold Ctrl + Alt, then tap a top-row key. No Shift or Fn.");
-        println!("Key          `    1    2    3    4    5    6    7    8    9    0");
-        println!("Brightness   0   10   20   30   40   50   60   70   80   90  100\n");
-        for (slot, &key) in KEYS.iter().enumerate() {
-            let id = BASE + slot as i32;
-            let ok = unsafe {
-                RegisterHotKey(null_mut(), id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key)
-            };
-            if ok == 0 {
-                let err = io::Error::last_os_error();
-                println!(
-                    "UNAVAILABLE: Ctrl+Alt+{} ({err}). Skipping this key.",
-                    LABELS[slot]
-                );
-            } else {
-                registered.0.push(id);
-            }
-        }
-        let count = registered.0.len();
-        if count == 0 {
-            return Err("No hotkeys available. Is LGKeys already open?".into());
-        }
-        println!("{count}/11 keys registered. Minimize to keep running. Close or press Ctrl+C to stop.\n");
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || worker(&path, rx, count));
-        let mut msg: MSG = unsafe { std::mem::zeroed() };
-        loop {
-            let ret = unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) };
-            if ret == 0 {
-                break;
-            }
-            if ret < 0 {
-                return Err(io::Error::last_os_error().to_string());
-            }
-            if msg.message == WM_HOTKEY && registered.0.contains(&(msg.wParam as i32)) {
-                tx.send(msg.wParam - BASE as usize)
-                    .map_err(|_| "Control worker stopped.")?;
-            }
-        }
-        Ok(())
-    }
-}
-
+mod win;
 #[cfg(windows)]
 fn main() {
     if let Err(e) = win::run() {
-        eprintln!("{e}\nPress Enter to close.");
-        let _ = std::io::stdin().read_line(&mut String::new());
-        std::process::exit(1);
+        win::error(&e);
     }
 }
 #[cfg(not(windows))]

@@ -78,18 +78,81 @@ fi
             .contains("Cannot relay luna response"));
         assert_eq!(verify(&exe, v).unwrap(), v);
     }
+    for v in [1, 37, 99].into_iter().chain(PRESETS) {
+        invoke(&exe, Some(v)).unwrap();
+        assert_eq!(verify(&exe, v).unwrap(), v);
+    }
     assert!(invoke(&exe, Some(101)).is_err());
     assert_eq!(verify(&exe, 50).unwrap(), 100);
     fs::write(dir.join("level"), "invalid").unwrap();
     assert!(read(&exe).is_err());
     // A backlog of rapid keypresses should apply only the newest choice.
     fs::write(dir.join("level"), "25").unwrap();
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     for i in [0, 10, 3] {
-        tx.send(i).unwrap();
+        tx.send(Request {
+            revision: i,
+            target: Some(value(i)),
+        })
+        .unwrap();
     }
     drop(tx);
-    worker(&exe, rx, 11);
+    worker(&exe, rx, |seq, v| assert_eq!((seq, v), (3, Some(30))));
     assert_eq!(read(&exe).unwrap(), 30);
+    // Opening the panel reads the current value without changing it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Request {
+        revision: 1,
+        target: None,
+    })
+    .unwrap();
+    drop(tx);
+    worker(&exe, rx, |seq, v| assert_eq!((seq, v), (1, Some(30))));
+    // Coalescing refreshes must preserve a queued slider change.
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Request {
+        revision: 2,
+        target: Some(57),
+    })
+    .unwrap();
+    tx.send(Request {
+        revision: 3,
+        target: None,
+    })
+    .unwrap();
+    drop(tx);
+    worker(&exe, rx, |seq, v| assert_eq!((seq, v), (3, Some(57))));
+    assert_eq!(read(&exe).unwrap(), 57);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stale_reply_cannot_move_a_slider_or_undo_a_hotkey() {
+    let mut panel = Panel::new();
+    let initial = panel.request(None);
+    panel.preview(46);
+    assert!(!panel.finish(initial.revision, Some(100)));
+    assert_eq!(panel.level, Some(46));
+    let drag = panel.request(panel.level);
+    let key = panel.request(Some(0));
+    assert!(!panel.finish(drag.revision, Some(46)));
+    assert!(panel.finish(key.revision, Some(0)));
+    assert_eq!(panel.level, Some(0));
+    assert_eq!(panel.status, Status::Ready);
+}
+
+#[test]
+fn readback_wins_and_disconnect_does_not_fake_a_level() {
+    let mut panel = Panel::new();
+    let req = panel.request(Some(25));
+    panel.finish(req.revision, Some(30));
+    assert_eq!(panel.status, Status::Mismatch(25));
+    assert_eq!(panel.level, Some(30));
+    let refresh = panel.request(None);
+    panel.finish(refresh.revision, None);
+    assert_eq!(panel.status, Status::Unavailable);
+    assert_eq!(panel.level, None);
+    let retry = panel.request(None);
+    panel.finish(retry.revision, Some(100));
+    assert_eq!(panel.status, Status::Ready);
 }
