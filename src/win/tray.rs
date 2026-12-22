@@ -91,9 +91,9 @@ impl App {
         };
         let tip = {
             let p = self.panel.borrow();
-            match (p.status, p.level) {
-                (Status::Unavailable, _) => "LGKeys - TV unavailable".to_string(),
-                (Status::Mismatch(_), Some(v)) => {
+            match (p.status, p.confirmed) {
+                (Status::Failed(_), _) => "LGKeys - Readback failed. Open to retry.".to_string(),
+                (Status::Mismatch, Some(v)) => {
                     format!("LGKeys - TV reports {v}. Check picture settings.")
                 }
                 (Status::Ready, Some(v)) => format!("LGKeys - OLED brightness {v} / 100"),
@@ -121,9 +121,13 @@ impl App {
             GetCursorPos(&mut pt);
             AppendMenuW(m, MF_STRING, 1, w!("Open LGKeys"));
         }
+        if self.panel.borrow().status.retry() {
+            AppendMenuW(m, MF_STRING, 6, w!("Read current brightness"));
+        }
         let check = if enabled() { MF_CHECKED } else { MF_UNCHECKED };
         AppendMenuW(m, MF_STRING | check, 2, w!("Start at sign-in"));
         AppendMenuW(m, MF_STRING, 3, w!("Keyboard shortcuts"));
+        AppendMenuW(m, MF_STRING, 5, w!("Profile next drag"));
         AppendMenuW(m, MF_SEPARATOR, 0, null());
         AppendMenuW(m, MF_STRING, 4, w!("Exit LGKeys"));
         SetForegroundWindow(self.hwnd);
@@ -170,6 +174,14 @@ impl App {
                     w!("LGKeys shortcuts"),
                     MB_OK,
                 );
+            }
+            6 => self.refresh(),
+            5 => {
+                if IsWindowVisible(self.hwnd) == 0 {
+                    self.open();
+                }
+                MessageBoxW(self.hwnd,w!("After closing this message, drag the title bar continuously for 3–5 seconds. Release to see timings. Nothing is saved or sent."),w!("LGKeys drag profile"), MB_OK);
+                self.profile.borrow_mut().armed = true;
             }
             4 => {
                 DestroyWindow(self.hwnd);

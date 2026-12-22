@@ -27,14 +27,16 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const TRAY: u32 = WM_APP + 1;
 const SHOW: u32 = WM_APP + 2;
 const RESULT: u32 = WM_APP + 3;
+const REPORT: u32 = WM_APP + 4;
 const BASE: usize = 0x4700;
 const FIRST: usize = 100;
 const REFRESH: usize = 110;
 const OPTIONS: usize = 111;
 const SLIDER: usize = 112;
 const COMMIT: usize = 1;
-const WIDTH: i32 = 392;
-const HEIGHT: i32 = 222;
+const PROGRESS: usize = 2;
+const WIDTH: i32 = 448;
+const HEIGHT: i32 = 352;
 
 struct App {
     hwnd: HWND,
@@ -44,8 +46,12 @@ struct App {
     taskbar_created: u32,
     has_icon: Cell<bool>,
     keys: Vec<usize>,
+    profile: RefCell<profile::Capture>,
+    report: RefCell<Option<String>>,
     panel: RefCell<Panel>,
     tx: mpsc::Sender<Request>,
+    events: mpsc::Receiver<Event>,
+    model: RefCell<Option<String>>,
 }
 
 thread_local! { static APP:OnceCell<App>=const{OnceCell::new()}; }
@@ -76,12 +82,20 @@ impl App {
         }
     }
     unsafe fn sync(&self) {
-        let level = self.panel.borrow().level;
+        let level = self.panel.borrow().level();
         if let Some(v) = level {
             SendMessageW(self.slider, TBM_SETPOS, 1, v as isize);
         }
         InvalidateRect(self.slider, null(), 0);
         self.redraw();
+        let label = if self.panel.borrow().status.retry() {
+            w!("Retry")
+        } else {
+            w!("Refresh")
+        };
+        let button = GetDlgItem(self.hwnd, REFRESH as i32);
+        SetWindowTextW(button, label);
+        InvalidateRect(button, null(), 0);
         if !self.notify(NIM_MODIFY) {
             self.has_icon.set(self.notify(NIM_ADD));
         }
@@ -90,13 +104,20 @@ impl App {
         KillTimer(self.hwnd, COMMIT);
         let r = self.panel.borrow_mut().request(target);
         if self.tx.send(r).is_err() {
-            self.panel.borrow_mut().finish(r.revision, None);
+            self.panel
+                .borrow_mut()
+                .finish(r.revision, Err(Failure::Unavailable));
+        } else {
+            SetTimer(self.hwnd, PROGRESS, 500, None);
         }
         self.sync();
     }
     unsafe fn refresh(&self) {
         let status = self.panel.borrow().status;
-        if !matches!(status, Status::Applying | Status::Preview) {
+        if !matches!(
+            status,
+            Status::Applying | Status::Preview | Status::Verifying
+        ) {
             self.send(None);
         }
     }
@@ -104,7 +125,10 @@ impl App {
         ShowWindow(self.hwnd, SW_RESTORE);
         SetForegroundWindow(self.hwnd);
         SetFocus(self.slider);
-        self.refresh();
+        let status = self.panel.borrow().status;
+        if !status.retry() {
+            self.refresh();
+        }
     }
     unsafe fn hide(&self) {
         if self.has_icon.get() {
@@ -122,7 +146,15 @@ impl App {
                 if (FIRST..FIRST + PRESETS.len()).contains(&id) {
                     self.send(Some(PRESETS[id - FIRST]));
                 } else if id == REFRESH {
-                    self.refresh();
+                    let (status, target) = {
+                        let p = self.panel.borrow();
+                        (p.status, p.requested)
+                    };
+                    if status.retry() {
+                        self.send(target);
+                    } else if !status.busy() {
+                        self.refresh();
+                    }
                 } else if id == OPTIONS {
                     self.menu(true);
                 } else if id == IDCANCEL as usize {
@@ -151,17 +183,43 @@ impl App {
                 KillTimer(h, COMMIT);
                 let (status, v) = {
                     let p = self.panel.borrow();
-                    (p.status, p.level)
+                    (p.status, p.level())
                 };
                 if status == Status::Preview {
                     self.send(v);
                 }
             }
+            WM_TIMER if wp == PROGRESS => {
+                let status = self.panel.borrow().status;
+                if status.busy() {
+                    InvalidateRect(h, null(), 0);
+                } else {
+                    KillTimer(h, PROGRESS);
+                }
+            }
             RESULT => {
-                let actual = u8::try_from(lp).ok().filter(|&v| v <= 100);
-                let updated = self.panel.borrow_mut().finish(wp, actual);
-                if updated {
-                    self.sync();
+                while let Ok(event) = self.events.try_recv() {
+                    match event {
+                        Event::Model(label) => {
+                            *self.model.borrow_mut() = Some(label);
+                            InvalidateRect(h, null(), 0);
+                        }
+                        Event::Checking(id) => {
+                            let mut p = self.panel.borrow_mut();
+                            if id == p.revision {
+                                p.status = Status::Verifying;
+                            }
+                            drop(p);
+                            InvalidateRect(h, null(), 0);
+                        }
+                        Event::Done(id, result) => {
+                            let updated = self.panel.borrow_mut().finish(id, result);
+                            if updated {
+                                KillTimer(h, PROGRESS);
+                                self.sync();
+                            }
+                        }
+                    }
                 }
             }
             WM_PAINT => self.paint(),
@@ -180,6 +238,12 @@ impl App {
                     }
                 }
                 return DefWindowProcW(h, msg, wp, lp);
+            }
+            REPORT => {
+                let report = self.report.borrow_mut().take();
+                if let Some(report) = report {
+                    MessageBoxW(h, wide(&report).as_ptr(), w!("LGKeys drag profile"), MB_OK);
+                }
             }
             SHOW => self.open(),
             TRAY => match lp as u32 {
@@ -211,7 +275,25 @@ impl App {
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
     APP.with(|slot| match slot.get() {
-        Some(a) if a.hwnd == hwnd => a.message(msg, wp, lp),
+        Some(a) if a.hwnd == hwnd => {
+            match msg {
+                WM_ENTERSIZEMOVE => a.profile.borrow_mut().begin(),
+                WM_MOVE => a.profile.borrow_mut().moved(),
+                WM_EXITSIZEMOVE => {
+                    if let Some(text) = a.profile.borrow_mut().end() {
+                        *a.report.borrow_mut() = Some(text);
+                        PostMessageW(hwnd, REPORT, 0, 0);
+                    }
+                }
+                _ => {}
+            }
+            let start = a.profile.borrow().active().then(Instant::now);
+            let result = a.message(msg, wp, lp);
+            if let Some(t) = start {
+                a.profile.borrow_mut().sample(msg == WM_PAINT, t.elapsed());
+            }
+            result
+        }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     })
 }
@@ -329,7 +411,7 @@ pub fn run() -> Result<(), String> {
             TRACKBAR_CLASSW,
             "OLED brightness",
             TBS_NOTICKS,
-            [14, 75, 364, 34],
+            [14, 76, 420, 34],
         )?;
         SendMessageW(slider, TBM_SETRANGE, 0, 100 << 16);
         SendMessageW(slider, TBM_SETPAGESIZE, 0, 10);
@@ -339,7 +421,7 @@ pub fn run() -> Result<(), String> {
                 w!("BUTTON"),
                 &v.to_string(),
                 BS_OWNERDRAW as u32,
-                [22 + i as i32 * 71, 119, 64, 35],
+                [22 + i as i32 * 83, 118, 72, 38],
             )?;
         }
         child(
@@ -347,14 +429,14 @@ pub fn run() -> Result<(), String> {
             w!("BUTTON"),
             "Refresh",
             BS_OWNERDRAW as u32,
-            [209, 176, 76, 32],
+            [238, 297, 90, 37],
         )?;
         child(
             OPTIONS,
             w!("BUTTON"),
             "Options",
             BS_OWNERDRAW as u32,
-            [292, 176, 78, 32],
+            [337, 297, 89, 37],
         )?;
         let keys: Vec<_> = KEYS
             .iter()
@@ -367,15 +449,33 @@ pub fn run() -> Result<(), String> {
             .collect();
         let (tx, rx) = mpsc::channel();
         let address = hwnd as usize;
+        let (out, events) = mpsc::channel();
         thread::spawn(move || {
-            worker(&exe, rx, |revision, actual| {
-                PostMessageW(
-                    address as HWND,
-                    RESULT,
-                    revision,
-                    actual.map_or(-1, isize::from),
-                );
-            })
+            let post = move |event: Event| {
+                if out.send(event).is_ok() {
+                    PostMessageW(address as HWND, RESULT, 0, 0);
+                }
+            };
+            let model_started = Cell::new(false);
+            worker(&exe, rx, |event| {
+                let lookup = matches!(event, Event::Done(_, Ok(_))) && !model_started.replace(true);
+                post(event);
+                if lookup {
+                    let deliver = post.clone();
+                    let path = exe.clone();
+                    thread::spawn(move || {
+                        if let Ok(raw) = run_cli(
+                            &path,
+                            Action::Model,
+                            Instant::now() + Duration::from_secs(3),
+                        ) {
+                            if let Some(name) = parse_model(&raw) {
+                                deliver(Event::Model(name));
+                            }
+                        }
+                    });
+                }
+            });
         });
         APP.with(|slot| {
             let a = slot.get_or_init(|| App {
@@ -385,6 +485,10 @@ pub fn run() -> Result<(), String> {
                 dpi,
                 keys,
                 tx,
+                events,
+                model: RefCell::new(None),
+                profile: RefCell::default(),
+                report: RefCell::default(),
                 panel: RefCell::new(Panel::new()),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
                 has_icon: Cell::new(false),

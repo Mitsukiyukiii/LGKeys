@@ -5,9 +5,9 @@ const BG: u32 = 0x211e1b;
 const FACE: u32 = 0x38332f;
 const RAIL: u32 = 0x514941;
 const INK: u32 = 0xf9f7f5;
-const MUTED: u32 = 0xc4bdb6;
+const MUTED: u32 = 0xe7e1da;
 const GOLD: u32 = 0x4dc3ff;
-const OK: u32 = 0xaadb78;
+const OK: u32 = 0xb9eb87;
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
     RECT {
@@ -78,54 +78,144 @@ impl App {
         let old = SelectObject(dc, bitmap);
         fill(dc, rect(0, 0, width, height), BG, 0);
         let p = self.panel.borrow();
+        let secs = p.started.elapsed().as_secs_f32();
         let (status, color) = match p.status {
-            Status::Ready => ("Device 1  ·  Verified".to_string(), OK),
-            Status::Reading => ("Reading TV…".to_string(), MUTED),
-            Status::Preview => ("Release to apply".to_string(), GOLD),
-            Status::Applying => ("Applying…".to_string(), GOLD),
-            Status::Mismatch(wanted) => {
-                (format!("TV kept a different level (sent {wanted})"), GOLD)
-            }
-            Status::Unavailable => ("Check device pairing, then refresh".to_string(), GOLD),
+            Status::Reading => (format!("Reading TV…  {secs:.1} s"), MUTED),
+            Status::Preview => ("Release to apply".into(), GOLD),
+            Status::Applying => (format!("Sending…  {secs:.1} s"), GOLD),
+            Status::Verifying => (format!("Verifying…  {secs:.1} s"), GOLD),
+            Status::Ready => (format!("Verified  ·  {:.1} s", p.elapsed.as_secs_f32()), OK),
+            Status::Mismatch => ("Different TV value".into(), GOLD),
+            Status::Failed(reason) => (
+                match reason {
+                    Failure::Timeout => "Timed out",
+                    Failure::Start => "CLI unavailable",
+                    Failure::Range => "Invalid brightness",
+                    Failure::Unavailable => "Check TV connection",
+                    Failure::Readback => "No TV readback",
+                }
+                .into(),
+                GOLD,
+            ),
         };
+        let device = self.model.borrow();
+        let label = device
+            .as_ref()
+            .map(|m| format!("LG  ·  {m}"))
+            .unwrap_or_else(|| "LGTV Companion  ·  Device 1".into());
         self.text(
             dc,
-            self.area(22, 13, 250, 32),
+            self.area(22, 11, 280, 32),
             "OLED brightness",
-            (22, 600),
+            (23, 600),
             INK,
             DT_LEFT,
         );
         self.text(
             dc,
-            self.area(22, 43, 257, 23),
-            &status,
-            (14, 400),
-            color,
+            self.area(22, 43, 292, 25),
+            &label,
+            (17, 400),
+            MUTED,
             DT_LEFT,
         );
-        let number = p.level.map(|v| v.to_string()).unwrap_or("—".into());
+        let number = p.level().map(|v| v.to_string()).unwrap_or("—".into());
         self.text(
             dc,
-            self.area(279, 7, 91, 60),
+            self.area(312, 1, 114, 53),
             &number,
             (44, 600),
             GOLD,
             DT_RIGHT,
         );
-        fill(dc, self.area(22, 167, 348, 1), FACE, 0);
-        let count = self.keys.len();
-        let keys = if count == 11 {
-            "11 hotkeys active".into()
+        let last = p.confirmed.map(|v| v.to_string()).unwrap_or("—".into());
+        let caption = if p.requested.is_some() {
+            "Requested"
+        } else if p.status == Status::Ready {
+            "Confirmed"
         } else {
-            format!("{count} of 11 hotkeys active")
+            "Last known"
         };
         self.text(
             dc,
-            self.area(22, 176, 182, 32),
-            &keys,
-            (14, 400),
-            if count == 11 { MUTED } else { GOLD },
+            self.area(312, 50, 114, 23),
+            caption,
+            (16, 600),
+            MUTED,
+            DT_RIGHT,
+        );
+        let summary = format!("Last confirmed   {last}");
+        self.text(
+            dc,
+            self.area(22, 166, 185, 32),
+            &summary,
+            (17, 600),
+            INK,
+            DT_LEFT,
+        );
+        self.text(
+            dc,
+            self.area(211, 166, 215, 32),
+            &status,
+            (17, 600),
+            color,
+            DT_RIGHT,
+        );
+        fill(dc, self.area(22, 207, 404, 1), RAIL, 0);
+        self.text(
+            dc,
+            self.area(22, 216, 91, 27),
+            "Ctrl + Alt",
+            (16, 600),
+            MUTED,
+            DT_LEFT,
+        );
+        self.text(
+            dc,
+            self.area(22, 244, 91, 27),
+            "Brightness",
+            (16, 400),
+            MUTED,
+            DT_LEFT,
+        );
+        for i in 0..KEYS.len() {
+            let x = 116 + i as i32 * 28;
+            let key = if i == 0 {
+                "`".to_string()
+            } else {
+                (i % 10).to_string()
+            };
+            let on = self.keys.contains(&(BASE + i));
+            self.text(
+                dc,
+                self.area(x, 216, 29, 27),
+                &key,
+                (17, 600),
+                if on { INK } else { GOLD },
+                DT_CENTER,
+            );
+            let level = if on {
+                value(i).to_string()
+            } else {
+                "–".into()
+            };
+            self.text(
+                dc,
+                self.area(x, 244, 29, 27),
+                &level,
+                (15, 600),
+                if on { MUTED } else { GOLD },
+                DT_CENTER,
+            );
+        }
+        fill(dc, self.area(22, 280, 404, 1), RAIL, 0);
+        let count = self.keys.len();
+        self.text(
+            dc,
+            self.area(22, 297, 211, 37),
+            &format!("{count} / 11 hotkeys active"),
+            (17, 600),
+            if count == 11 { INK } else { GOLD },
             DT_LEFT,
         );
         BitBlt(output, 0, 0, width, height, dc, 0, 0, SRCCOPY);
@@ -138,13 +228,19 @@ impl App {
     pub(super) unsafe fn button(&self, b: &DRAWITEMSTRUCT) {
         let id = b.CtlID as usize;
         let (label, selected) = match id {
-            REFRESH => ("Refresh".into(), false),
+            REFRESH => {
+                if self.panel.borrow().status.retry() {
+                    ("Retry".into(), true)
+                } else {
+                    ("Refresh".into(), false)
+                }
+            }
             OPTIONS => ("Options".into(), false),
             _ => {
                 let Some(&v) = PRESETS.get(id.wrapping_sub(FIRST)) else {
                     return;
                 };
-                (v.to_string(), self.panel.borrow().level == Some(v))
+                (v.to_string(), self.panel.borrow().level() == Some(v))
             }
         };
         let r = b.rcItem;
@@ -161,7 +257,7 @@ impl App {
             b.hDC,
             r,
             &label,
-            (if id >= REFRESH { 14 } else { 16 }, 600),
+            (if id >= REFRESH { 16 } else { 17 }, 600),
             if face == GOLD { BG } else { INK },
             DT_CENTER,
         );
@@ -195,7 +291,7 @@ impl App {
             RAIL,
             half * 2,
         );
-        if self.panel.borrow().level.is_some() {
+        if self.panel.borrow().level().is_some() {
             fill(
                 dc,
                 rect(margin, cy - half, (cx - margin).max(1), half * 2),

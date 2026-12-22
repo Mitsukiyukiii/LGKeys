@@ -30,7 +30,26 @@ fn parse_level(text: &str) -> Option<u8> {
     s.parse::<u8>().ok().filter(|&v| v <= 100)
 }
 
-fn invoke(exe: &Path, level: Option<u8>) -> Result<String, String> {
+const BUDGET: Duration = Duration::from_secs(8);
+#[derive(Debug, Copy, Clone, PartialEq)]
+enum Failure {
+    Timeout,
+    Start,
+    Unavailable,
+    Readback,
+    Range,
+}
+
+enum Action {
+    Read,
+    Set(u8),
+    Model,
+}
+
+fn run_cli(exe: &Path, action: Action, deadline: Instant) -> Result<String, Failure> {
+    if Instant::now() >= deadline {
+        return Err(Failure::Timeout);
+    }
     let mut cmd = Command::new(exe);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -38,149 +57,226 @@ fn invoke(exe: &Path, level: Option<u8>) -> Result<String, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW for the CLI only
+        cmd.creation_flags(0x08000000);
     }
-    if let Some(v) = level {
-        if v > 100 {
-            return Err("Brightness out of range".into());
+    match action {
+        Action::Set(v) if v > 100 => return Err(Failure::Range),
+        Action::Set(v) => {
+            cmd.arg("-backlight").arg(v.to_string());
         }
-        cmd.arg("-backlight").arg(v.to_string());
-    } else {
-        cmd.args(["-ok", "backlight", "-get_system_settings", "picture"]);
-        // Rust escapes the inner quotes when constructing the Windows command line.
-        cmd.arg(r#"["backlight"]"#);
+        Action::Read => {
+            cmd.args([
+                "-ok",
+                "backlight",
+                "-get_system_settings",
+                "picture",
+                r#"["backlight"]"#,
+            ]);
+        }
+        Action::Model => {
+            cmd.args(["-ok", "modelName", "-request", "system/getSystemInfo"]);
+        }
     }
-    cmd.arg(DEVICE);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("LGTVcli failed to start ({e})"))?;
-    let start = Instant::now();
+    let mut child = cmd.arg(DEVICE).spawn().map_err(|_| Failure::Start)?;
+    let limit = deadline.min(Instant::now() + Duration::from_secs(6));
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < Duration::from_secs(6) => {
-                thread::sleep(Duration::from_millis(15))
-            }
-            other => {
+            Ok(None) if Instant::now() < limit => thread::sleep(Duration::from_millis(15)),
+            event => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(match other {
-                    Err(e) => e.to_string(),
-                    _ => "LGTVcli timed out. Check the TV and pairing.".into(),
+                return Err(if event.is_err() {
+                    Failure::Unavailable
+                } else {
+                    Failure::Timeout
                 });
             }
         }
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|_| Failure::Unavailable)?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    // Luna writes have no useful acknowledgement. Verification always uses a separate query.
-    let luna_write = level.is_some() && text.contains("Cannot relay luna response");
-    if !out.status.success() && !luna_write {
-        return Err(format!("LGTVcli exited with {}", out.status));
+    let luna = matches!(action, Action::Set(_)) && text.contains("Cannot relay luna response");
+    if !luna && (!out.status.success() || text.contains("\"error\"")) {
+        return Err(Failure::Unavailable);
     }
     Ok(text)
 }
 
-fn read(exe: &Path) -> Result<u8, String> {
-    let response = invoke(exe, None)?;
-    parse_level(&response).ok_or_else(|| "No usable readback. Check Device1 and TV pairing.".into())
+fn parse_model(raw: &str) -> Option<String> {
+    let name = raw.trim().trim_matches('"').trim();
+    // Only a model label belongs in the panel, never raw CLI output.
+    (name.len() <= 36
+        && name.contains(|c: char| c.is_ascii_digit())
+        && name.contains(|c: char| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " .-_".contains(c)))
+    .then(|| name.to_string())
 }
 
-fn verify(exe: &Path, target: u8) -> Result<u8, String> {
-    let mut result = Err("No readback".into());
-    for delay in [120, 240, 480] {
-        thread::sleep(Duration::from_millis(delay));
-        result = read(exe);
-        if result.as_ref().ok() == Some(&target) || result.is_err() {
-            break;
-        }
-    }
-    result
+fn read(exe: &Path, deadline: Instant) -> Result<u8, Failure> {
+    parse_level(&run_cli(exe, Action::Read, deadline)?).ok_or(Failure::Readback)
 }
 
-// The UI assigns a revision to each request. Only the latest reply can update it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 struct Request {
     revision: usize,
     target: Option<u8>,
+    at: Instant,
 }
-
+impl Request {
+    fn new(revision: usize, target: Option<u8>) -> Self {
+        Self {
+            revision,
+            target,
+            at: Instant::now(),
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Status {
     Reading,
     Preview,
     Applying,
+    Verifying,
     Ready,
-    Mismatch(u8),
-    Unavailable,
+    Mismatch,
+    Failed(Failure),
+}
+impl Status {
+    fn busy(self) -> bool {
+        matches!(self, Self::Reading | Self::Applying | Self::Verifying)
+    }
+    fn retry(self) -> bool {
+        matches!(self, Self::Failed(_) | Self::Mismatch)
+    }
 }
 
 struct Panel {
     revision: usize,
-    level: Option<u8>,
+    requested: Option<u8>,
+    confirmed: Option<u8>,
     status: Status,
+    started: Instant,
+    elapsed: Duration,
 }
-
 impl Panel {
     fn new() -> Self {
         Self {
             revision: 0,
-            level: None,
+            requested: None,
+            confirmed: None,
             status: Status::Reading,
+            started: Instant::now(),
+            elapsed: Duration::ZERO,
         }
     }
-
-    fn preview(&mut self, level: u8) {
+    fn level(&self) -> Option<u8> {
+        self.requested.or(self.confirmed)
+    }
+    fn preview(&mut self, v: u8) {
         self.revision = self.revision.wrapping_add(1);
-        self.level = Some(level);
+        self.requested = Some(v);
         self.status = Status::Preview;
     }
-
     fn request(&mut self, target: Option<u8>) -> Request {
         self.revision = self.revision.wrapping_add(1);
-        if let Some(v) = target {
-            self.level = Some(v);
-            self.status = Status::Applying;
+        self.requested = target;
+        self.status = if target.is_some() {
+            Status::Applying
         } else {
-            self.status = Status::Reading;
-        }
-        Request {
-            revision: self.revision,
-            target,
-        }
+            Status::Reading
+        };
+        let req = Request::new(self.revision, target);
+        self.started = req.at;
+        req
     }
-
-    fn finish(&mut self, revision: usize, actual: Option<u8>) -> bool {
+    fn finish(&mut self, revision: usize, result: Result<u8, Failure>) -> bool {
         if revision != self.revision {
             return false;
         }
-        self.status = match (actual, self.level, self.status) {
-            (None, _, _) => Status::Unavailable,
-            (Some(v), Some(wanted), Status::Applying) if v != wanted => Status::Mismatch(wanted),
-            _ => Status::Ready,
-        };
-        self.level = actual;
+        self.elapsed = self.started.elapsed();
+        match result {
+            Ok(actual) => {
+                self.confirmed = Some(actual);
+                if self.requested.is_some_and(|v| v != actual) {
+                    self.status = Status::Mismatch;
+                } else {
+                    self.status = Status::Ready;
+                    self.requested = None;
+                }
+            }
+            Err(e) => self.status = Status::Failed(e),
+        }
         true
     }
 }
 
-fn worker(exe: &Path, queue: Receiver<Request>, reply: impl Fn(usize, Option<u8>)) {
-    while let Ok(mut request) = queue.recv() {
-        // Drop superseded presets. A pending refresh must never cancel a write.
-        while let Ok(newer) = queue.try_recv() {
-            request = Request {
-                revision: newer.revision,
-                target: newer.target.or(request.target),
-            };
-        }
-        let result = match request.target {
-            Some(target) => invoke(exe, Some(target)).and_then(|_| verify(exe, target)),
-            None => read(exe),
+#[derive(Debug)]
+enum Event {
+    Checking(usize),
+    Done(usize, Result<u8, Failure>),
+    Model(String),
+}
+
+// Keep only the final value of a burst. Bound the quiet period for sustained input.
+fn coalesce(mut r: Request, queue: &Receiver<Request>) -> Request {
+    let until = Instant::now() + Duration::from_millis(160);
+    loop {
+        let wait = if r.target.is_some() {
+            Duration::from_millis(48)
+        } else {
+            Duration::ZERO
         };
-        reply(request.revision, result.ok());
+        let Ok(newer) =
+            queue.recv_timeout(wait.min(until.saturating_duration_since(Instant::now())))
+        else {
+            return r;
+        };
+        r = Request {
+            target: newer.target.or(r.target),
+            ..newer
+        };
     }
 }
 
+fn worker(exe: &Path, queue: Receiver<Request>, reply: impl Fn(Event)) {
+    let mut pending = None;
+    'next: while let Some(first) = pending.take().or_else(|| queue.recv().ok()) {
+        let req = coalesce(first, &queue);
+        let deadline = req.at + BUDGET;
+        let done = |r| reply(Event::Done(req.revision, r));
+        let Some(target) = req.target else {
+            done(read(exe, deadline));
+            continue;
+        };
+        if let Err(err) = run_cli(exe, Action::Set(target), deadline) {
+            done(Err(err));
+            continue;
+        }
+        reply(Event::Checking(req.revision));
+        for ms in [120, 240, 480] {
+            let delay = Duration::from_millis(ms);
+            if let Ok(newer) =
+                queue.recv_timeout(delay.min(deadline.saturating_duration_since(Instant::now())))
+            {
+                pending = Some(newer);
+                continue 'next;
+            }
+            if Instant::now() >= deadline {
+                done(Err(Failure::Timeout));
+                continue 'next;
+            }
+            let result = read(exe, deadline);
+            if result.is_err() || result == Ok(target) || ms == 480 {
+                done(result);
+                continue 'next;
+            }
+        }
+    }
+}
+mod profile;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]

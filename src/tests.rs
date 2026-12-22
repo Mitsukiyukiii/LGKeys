@@ -60,99 +60,132 @@ fn mock_cli_round_trip_and_mismatch() {
 set -eu
 cd "$(dirname "$0")"
 if [ "$1" = "-backlight" ] && [ "$#" -eq 3 ] && [ "$3" = Device1 ]; then
+    echo "$2" >> writes
     echo "$2" > level
     echo '{"Device1":{"info":"Cannot relay luna response."}}'
 elif [ "$#" -eq 6 ] && [ "$1" = "-ok" ] && [ "$2" = "backlight" ] && [ "$3" = "-get_system_settings" ] && [ "$4" = "picture" ] && [ "$5" = '["backlight"]' ] && [ "$6" = Device1 ]; then
+    echo read >> reads
     printf '"%s"\r\n' "$(cat level)"
 else
     exit 10
 fi
 "#).unwrap();
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(dir.join("level"), "25").unwrap();
-    assert_eq!(read(&exe).unwrap(), 25);
-    for i in 0..KEYS.len() {
-        let v = value(i);
-        assert!(invoke(&exe, Some(v))
-            .unwrap()
-            .contains("Cannot relay luna response"));
-        assert_eq!(verify(&exe, v).unwrap(), v);
+    fs::write(dir.join("level"), "10").unwrap();
+    let run = |requests: Vec<Request>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for r in requests {
+            tx.send(r).unwrap();
+        }
+        drop(tx);
+        let got = std::cell::Cell::new(None);
+        worker(&exe, rx, |event| {
+            if let Event::Done(id, r) = event {
+                got.set(Some((id, r)));
+            }
+        });
+        got.get().unwrap()
+    };
+    assert_eq!(run(vec![Request::new(0, None)]), (0, Ok(10)));
+    assert!(!dir.join("writes").exists());
+    for v in (0..KEYS.len()).map(value).chain(PRESETS).chain([37, 1, 99]) {
+        assert_eq!(run(vec![Request::new(1, Some(v))]), (1, Ok(v)));
     }
-    for v in [1, 37, 99].into_iter().chain(PRESETS) {
-        invoke(&exe, Some(v)).unwrap();
-        assert_eq!(verify(&exe, v).unwrap(), v);
-    }
-    assert!(invoke(&exe, Some(101)).is_err());
-    assert_eq!(verify(&exe, 50).unwrap(), 100);
+    assert_eq!(
+        run(vec![Request::new(1, Some(101))]),
+        (1, Err(Failure::Range))
+    );
+    fs::write(dir.join("writes"), "").unwrap();
+    let mut burst: Vec<_> = (10..=37).map(|i| Request::new(i, Some(i as u8))).collect();
+    burst.push(Request::new(38, None));
+    assert_eq!(run(burst), (38, Ok(37)));
+    assert_eq!(fs::read_to_string(dir.join("writes")).unwrap(), "37\n");
+
+    // An obsolete verification gives way to the next target, including during backoff.
+    fs::write(dir.join("reads"), "").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (out, events) = std::sync::mpsc::channel();
+    let path = exe.clone();
+    let handle = thread::spawn(move || worker(&path, rx, |e| out.send(e).unwrap()));
+    tx.send(Request::new(1, Some(40))).unwrap();
+    assert!(matches!(events.recv().unwrap(), Event::Checking(1)));
+    tx.send(Request::new(2, Some(50))).unwrap();
+    assert!(matches!(events.recv().unwrap(), Event::Checking(2)));
+    assert!(matches!(events.recv().unwrap(), Event::Done(2, Ok(50))));
+    drop(tx);
+    handle.join().unwrap();
+    assert_eq!(fs::read_to_string(dir.join("reads")).unwrap(), "read\n");
+
     fs::write(dir.join("level"), "invalid").unwrap();
-    assert!(read(&exe).is_err());
-    // A backlog of rapid keypresses should apply only the newest choice.
-    fs::write(dir.join("level"), "25").unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    for i in [0, 10, 3] {
-        tx.send(Request {
-            revision: i,
-            target: Some(value(i)),
-        })
-        .unwrap();
-    }
-    drop(tx);
-    worker(&exe, rx, |seq, v| assert_eq!((seq, v), (3, Some(30))));
-    assert_eq!(read(&exe).unwrap(), 30);
-    // Opening the panel reads the current value without changing it.
-    let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(Request {
-        revision: 1,
-        target: None,
-    })
-    .unwrap();
-    drop(tx);
-    worker(&exe, rx, |seq, v| assert_eq!((seq, v), (1, Some(30))));
-    // Coalescing refreshes must preserve a queued slider change.
-    let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(Request {
-        revision: 2,
-        target: Some(57),
-    })
-    .unwrap();
-    tx.send(Request {
-        revision: 3,
-        target: None,
-    })
-    .unwrap();
-    drop(tx);
-    worker(&exe, rx, |seq, v| assert_eq!((seq, v), (3, Some(57))));
-    assert_eq!(read(&exe).unwrap(), 57);
+    assert_eq!(
+        run(vec![Request::new(3, None)]),
+        (3, Err(Failure::Readback))
+    );
+    let mut expired = Request::new(4, Some(100));
+    expired.at -= BUDGET;
+    assert_eq!(run(vec![expired]), (4, Err(Failure::Timeout)));
+    assert_eq!(fs::read_to_string(dir.join("level")).unwrap(), "invalid");
+    fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
+    let t = Instant::now();
+    assert_eq!(
+        read(&exe, t + Duration::from_millis(80)),
+        Err(Failure::Timeout)
+    );
+    assert!(t.elapsed() < Duration::from_secs(2));
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn stale_reply_cannot_move_a_slider_or_undo_a_hotkey() {
+fn keep_last_confirmation_until_new_readback() {
     let mut panel = Panel::new();
-    let initial = panel.request(None);
-    panel.preview(46);
-    assert!(!panel.finish(initial.revision, Some(100)));
-    assert_eq!(panel.level, Some(46));
-    let drag = panel.request(panel.level);
-    let key = panel.request(Some(0));
-    assert!(!panel.finish(drag.revision, Some(46)));
-    assert!(panel.finish(key.revision, Some(0)));
-    assert_eq!(panel.level, Some(0));
+    let first = panel.request(None);
+    panel.finish(first.revision, Ok(10));
+    panel.preview(37);
+    assert_eq!(panel.level(), Some(37));
+    assert_eq!(panel.confirmed, Some(10));
+    let r = panel.request(Some(37));
+    assert_eq!(panel.confirmed, Some(10));
+    assert!(panel.status.busy());
+    panel.finish(r.revision, Err(Failure::Timeout));
+    assert!(panel.status.retry());
+    assert_eq!(panel.confirmed, Some(10));
+    let retry = panel.request(panel.requested);
+    assert_eq!(retry.target, Some(37));
+    assert!(!panel.finish(r.revision, Ok(0)));
+    panel.finish(retry.revision, Ok(37));
+    assert_eq!(panel.confirmed, Some(37));
+    assert_eq!(panel.requested, None);
     assert_eq!(panel.status, Status::Ready);
 }
 
 #[test]
-fn readback_wins_and_disconnect_does_not_fake_a_level() {
-    let mut panel = Panel::new();
-    let req = panel.request(Some(25));
-    panel.finish(req.revision, Some(30));
-    assert_eq!(panel.status, Status::Mismatch(25));
-    assert_eq!(panel.level, Some(30));
-    let refresh = panel.request(None);
-    panel.finish(refresh.revision, None);
-    assert_eq!(panel.status, Status::Unavailable);
-    assert_eq!(panel.level, None);
-    let retry = panel.request(None);
-    panel.finish(retry.revision, Some(100));
-    assert_eq!(panel.status, Status::Ready);
+fn mismatch_and_failed_read_do_not_erase_the_last_tv_level() {
+    let mut p = Panel::new();
+    let r = p.request(Some(25));
+    p.finish(r.revision, Ok(30));
+    assert_eq!((p.confirmed, p.requested), (Some(30), Some(25)));
+    assert_eq!(p.status, Status::Mismatch);
+    let read = p.request(None);
+    p.finish(read.revision, Err(Failure::Unavailable));
+    assert_eq!(p.confirmed, Some(30));
+    assert_eq!(p.requested, None);
+    p.preview(55);
+    assert!(!p.finish(read.revision, Ok(100)));
+    assert_eq!(p.level(), Some(55));
+}
+
+#[test]
+fn model_label_filters_unexpected_output() {
+    assert_eq!(parse_model("\"OLED55X1\"\n").as_deref(), Some("OLED55X1"));
+    for bad in [
+        "",
+        "null",
+        "0",
+        "error",
+        "{\"error\":401}",
+        "bad\n1",
+        "model!@1",
+    ] {
+        assert!(parse_model(bad).is_none());
+    }
 }
