@@ -29,20 +29,30 @@ struct Network {
     cached: Cell<bool>,
     old_timeout: Cell<bool>,
     stale_hint: Cell<bool>,
+    slow: Cell<bool>,
     refreshes: Cell<usize>,
     checked: RefCell<Vec<Ipv4Addr>>,
 }
 
 impl Lan for Rc<Network> {
-    fn mac(&self, ip: Ipv4Addr, _: Instant) -> Result<Option<[u8; 6]>, Failure> {
+    fn probe(&self, ip: Ipv4Addr, reply: &Sender<Seen>) {
         self.checked.borrow_mut().push(ip);
-        match ip {
-            OLD if self.old_timeout.get() => Err(Failure::Timeout),
-            OLD => Ok(self.old.get()),
-            STALE => Err(Failure::Timeout),
-            NEW => Ok(self.new.get()),
+        let mac = match ip {
+            OLD if self.old_timeout.get() => return,
+            OLD => self.old.get(),
+            STALE => return,
+            NEW => self.new.get(),
             _ => panic!("unexpected destination"),
-        }
+        };
+        let reply = reply.clone();
+        let slow = self.slow.get();
+        std::thread::spawn(move || {
+            if slow {
+                // The first ARP request was lost and Windows sent another.
+                std::thread::sleep(Duration::from_millis(1150));
+            }
+            let _ = reply.send(Seen::Mac(ip, mac));
+        });
     }
     fn candidates(
         &self,
@@ -59,9 +69,10 @@ impl Lan for Rc<Network> {
             vec![]
         })
     }
-    fn refresh(&self, _: Ipv4Addr, _: Instant) -> Vec<Ipv4Addr> {
+    fn search(&self, _: Ipv4Addr, _: Instant, reply: &Sender<Seen>) {
         self.refreshes.set(self.refreshes.get() + 1);
-        vec![NEW]
+        reply.send(Seen::Hint(NEW)).unwrap();
+        reply.send(Seen::Searched).unwrap();
     }
 }
 
@@ -109,6 +120,22 @@ fn stale_cached_hint_cannot_suppress_discovery() {
     assert_eq!(locate(&lan, &tv, end()), Ok(NEW));
     assert_eq!(lan.refreshes.get(), 1);
     assert_eq!(*lan.checked.borrow(), [OLD, STALE, NEW]);
+}
+
+#[test]
+fn a_repeated_arp_request_still_finds_a_live_or_moved_tv() {
+    let Config::Paired(tv) = companion::parse(&config(OLD)) else {
+        panic!()
+    };
+    let lan = Rc::new(Network::default());
+    lan.slow.set(true);
+    lan.old.set(Some(MAC));
+    assert_eq!(locate(&lan, &tv, limit(end(), 3000)), Ok(OLD));
+    assert_eq!(confirm(&lan, &tv, OLD, end()), Ok(true));
+    lan.old.set(None);
+    lan.old_timeout.set(true);
+    lan.new.set(Some(MAC));
+    assert_eq!(locate(&lan, &tv, limit(end(), 3000)), Ok(NEW));
 }
 
 #[test]

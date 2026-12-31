@@ -24,7 +24,7 @@ LGKeys uses the existing Device1 pairing and one encrypted WebSocket for OLED pi
 
 Direct mode requires Companion's encrypted connection setting, a private IPv4 address and a matching TV MAC on the same Ethernet or Wi-Fi subnet. Use this on a trusted home network. LGKeys remembers the TV certificate for the life of the process.
 
-If the router changes the address, LGKeys checks Windows' local neighbor table when it connects or needs the CLI. If necessary, it sends one local webOS discovery request. It checks the actual hardware address before using a candidate. An ambiguous device, changed certificate or unverified move stops the operation. If the TV is asleep or unreachable, wake it and use **Refresh**.
+If the router changes the address, LGKeys checks the saved address and any matching entries in Windows' local neighbor table when it connects or needs the CLI. If none answers promptly, it also searches the local network for webOS TVs, sending the request twice because Wi-Fi can drop it. It checks the actual hardware address before using a candidate, and allows about three seconds because a TV on Wi-Fi can miss the first check. An ambiguous device, changed certificate or unverified move stops the operation. If the TV is asleep or unreachable, wake it and use **Refresh**.
 
 After verifying a move, LGKeys updates only `Device1.IP` in Companion's configuration so the next CLI process uses the same address. It checks for concurrent edits and keeps no second pairing file. If the file is locked or read-only, a verified direct session can still work, but the CLI cannot use a stale address. LGKeys does not restart Companion's service. Reopen any Companion settings window left open during a move before applying edits.
 

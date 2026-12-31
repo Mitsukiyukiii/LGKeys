@@ -90,7 +90,7 @@ impl<D: Connector, C: Tv> Backend<D, C> {
         if self.direct.is_none() && now >= self.retry_at {
             self.direct = self
                 .dial
-                .connect(deadline.min(now + Duration::from_secs(3)))?;
+                .connect(deadline.min(now + Duration::from_secs(5)))?;
             if self.direct.is_none() {
                 self.fallback();
             }

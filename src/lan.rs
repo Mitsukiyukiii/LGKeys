@@ -1,13 +1,17 @@
 //! Paired TV lookup on the local IPv4 link. SSDP can warm the neighbor
 //! cache, but only a fresh ARP lookup can confirm a candidate.
-use crate::{recovery::Lan, Failure};
+use crate::{
+    recovery::{Lan, Seen},
+    Failure,
+};
 use std::{
+    io::ErrorKind,
     net::{Ipv4Addr, SocketAddr, UdpSocket},
     os::windows::io::AsRawSocket,
     ptr::{null, null_mut},
-    sync::{mpsc, Mutex},
+    sync::{mpsc::Sender, Mutex},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::ERROR_NOT_FOUND,
@@ -94,60 +98,96 @@ impl Link {
     }
 }
 
-impl Lan for Windows {
-    fn refresh(&self, saved: Ipv4Addr, deadline: Instant) -> Vec<Ipv4Addr> {
-        const SSDP: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 255, 255, 250), 1900);
-        const SEARCH: &[u8] = b"M-SEARCH * HTTP/1.1\r\n\
-            HOST: 239.255.255.250:1900\r\n\
-            MAN: \"ssdp:discover\"\r\n\
-            MX: 1\r\n\
-            ST: urn:lge-com:service:webos-second-screen:1\r\n\r\n";
-        let Some(link) = Link::for_peer(saved) else {
-            return Vec::new();
+// Multicast is unacknowledged on Wi-Fi, so ask twice. The TV may still have our
+// address cached and never send an ARP request itself. Treat only the packet
+// source as a hint, never a URL.
+fn discover(saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) -> Option<()> {
+    const SSDP: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 255, 255, 250), 1900);
+    const SEARCH: &[u8] = b"M-SEARCH * HTTP/1.1\r\n\
+        HOST: 239.255.255.250:1900\r\n\
+        MAN: \"ssdp:discover\"\r\n\
+        MX: 1\r\n\
+        ST: urn:lge-com:service:webos-second-screen:1\r\n\r\n";
+    let link = Link::for_peer(saved)?;
+    let socket = UdpSocket::bind((link.source, 0)).ok()?;
+    // SAFETY: the Winsock socket and four network-order source octets
+    // remain live for the call. Pin multicast to the same LAN as unicast.
+    let rc = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as _,
+            IPPROTO_IP,
+            IP_MULTICAST_IF,
+            link.source.octets().as_ptr(),
+            4,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    socket.set_multicast_ttl_v4(1).ok()?;
+    socket.send_to(SEARCH, SSDP).ok()?;
+    let mut again = Some(Instant::now() + Duration::from_millis(400));
+    let mut hints = Vec::new();
+    let mut buf = [0; 2048];
+    for _ in 0..32 {
+        let now = Instant::now();
+        if again.is_some_and(|at| now >= at) {
+            again = None;
+            let _ = socket.send_to(SEARCH, SSDP);
+        }
+        let wait = again.unwrap_or(deadline).min(deadline);
+        // A zero timeout is an error, and Windows rounds down to milliseconds.
+        let wait = wait
+            .saturating_duration_since(now)
+            .max(Duration::from_millis(1));
+        if now >= deadline {
+            break;
+        }
+        socket.set_read_timeout(Some(wait)).ok()?;
+        let (len, ip) = match socket.recv_from(&mut buf) {
+            Ok((len, SocketAddr::V4(peer))) => (len, *peer.ip()),
+            Err(e) if !matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => break,
+            _ => continue,
         };
-        let Ok(socket) = UdpSocket::bind((link.source, 0)) else {
-            return Vec::new();
-        };
-        // SAFETY: the Winsock socket and four network-order source octets
-        // remain live for the call. Pin multicast to the same LAN as unicast.
-        let rc = unsafe {
-            setsockopt(
-                socket.as_raw_socket() as _,
-                IPPROTO_IP,
-                IP_MULTICAST_IF,
-                link.source.octets().as_ptr(),
-                4,
-            )
-        };
-        if rc != 0
-            || socket.set_multicast_ttl_v4(1).is_err()
-            || Instant::now() >= deadline
-            || socket.send_to(SEARCH, SSDP).is_err()
+        if link.contains(ip)
+            && !hints.contains(&ip)
+            && crate::recovery::webos_reply(&buf[..len])
+            && Link::for_peer(ip).as_ref() == Some(&link)
         {
-            return Vec::new();
+            hints.push(ip);
+            // The caller stops listening once it has verified an address.
+            reply.send(Seen::Hint(ip)).ok()?;
         }
-        // The TV may still have our address cached and never send an ARP
-        // request itself. Treat only the packet source as a hint, never a URL.
-        let mut hints = Vec::new();
-        let mut buf = [0; 2048];
-        for _ in 0..16 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() || socket.set_read_timeout(Some(remaining)).is_err() {
-                break;
-            }
-            let Ok((len, SocketAddr::V4(peer))) = socket.recv_from(&mut buf) else {
-                break;
-            };
-            let ip = *peer.ip();
-            if link.contains(ip)
-                && !hints.contains(&ip)
-                && crate::recovery::webos_reply(&buf[..len])
-                && Link::for_peer(ip).as_ref() == Some(&link)
-            {
-                hints.push(ip);
-            }
+    }
+    Some(())
+}
+
+// A resolve can outlive its caller. Share one that is still running instead of
+// starting another, and bound how many a run of dead leases can occupy.
+type Waiting = Vec<(Ipv4Addr, Vec<Sender<Seen>>)>;
+static ACTIVE: Mutex<Waiting> = Mutex::new(Vec::new());
+
+fn finish(ip: Ipv4Addr, mac: Option<[u8; 6]>) {
+    let Ok(mut active) = ACTIVE.lock() else {
+        return;
+    };
+    if let Some(i) = active.iter().position(|(a, _)| *a == ip) {
+        for waiter in active.swap_remove(i).1 {
+            let _ = waiter.send(Seen::Mac(ip, mac));
         }
-        hints
+    }
+}
+
+impl Lan for Windows {
+    fn search(&self, saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) {
+        let tx = reply.clone();
+        let started = thread::Builder::new().spawn(move || {
+            discover(saved, deadline, &tx);
+            let _ = tx.send(Seen::Searched);
+        });
+        if started.is_err() {
+            let _ = reply.send(Seen::Searched);
+        }
     }
 
     fn candidates(
@@ -193,48 +233,41 @@ impl Lan for Windows {
         Ok(ips)
     }
 
-    fn mac(&self, ip: Ipv4Addr, deadline: Instant) -> Result<Option<[u8; 6]>, Failure> {
-        if Instant::now() >= deadline {
-            return Err(Failure::Timeout);
-        }
-        let link = Link::for_peer(ip).ok_or(Failure::Unavailable)?;
-        // A timed-out Windows call may still be running. Never occupy all
-        // slots by retrying one dead lease during CLI verification.
-        static ACTIVE: Mutex<Vec<Ipv4Addr>> = Mutex::new(Vec::new());
-        struct Slot(Ipv4Addr);
-        impl Drop for Slot {
-            fn drop(&mut self) {
-                if let Ok(mut active) = ACTIVE.lock() {
-                    active.retain(|ip| *ip != self.0);
-                }
-            }
-        }
+    fn probe(&self, ip: Ipv4Addr, reply: &Sender<Seen>) {
+        let unknown = || {
+            let _ = reply.send(Seen::Mac(ip, None));
+        };
+        let Some(link) = Link::for_peer(ip) else {
+            return unknown();
+        };
         {
-            let mut active = ACTIVE.lock().map_err(|_| Failure::Unavailable)?;
-            if active.len() >= 4 || active.contains(&ip) {
-                return Err(Failure::Timeout);
+            let Ok(mut active) = ACTIVE.lock() else {
+                return unknown();
+            };
+            if let Some((_, waiters)) = active.iter_mut().find(|(a, _)| *a == ip) {
+                waiters.push(reply.clone());
+                return;
             }
-            active.push(ip);
+            if active.len() >= 8 {
+                return unknown();
+            }
+            active.push((ip, vec![reply.clone()]));
         }
-        let slot = Slot(ip);
-        let (tx, rx) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .spawn(move || {
-                let mut row = MIB_IPNET_ROW2 {
-                    Address: address(ip),
-                    InterfaceIndex: link.index,
-                    ..Default::default()
-                };
-                // SAFETY: both rows live through the synchronous call. This
-                // refreshes the given neighbor instead of trusting stale data.
-                let rc = unsafe { ResolveIpNetEntry2(&mut row, &address(link.source)) };
-                let mac = (rc == 0 && row.PhysicalAddressLength == 6)
-                    .then(|| row.PhysicalAddress[..6].try_into().unwrap());
-                drop(slot);
-                let _ = tx.send(mac);
-            })
-            .map_err(|_| Failure::Unavailable)?;
-        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| Failure::Timeout)
+        let started = thread::Builder::new().spawn(move || {
+            let mut row = MIB_IPNET_ROW2 {
+                Address: address(ip),
+                InterfaceIndex: link.index,
+                ..Default::default()
+            };
+            // SAFETY: both rows live through the synchronous call. This
+            // refreshes the given neighbor instead of trusting stale data.
+            let rc = unsafe { ResolveIpNetEntry2(&mut row, &address(link.source)) };
+            let mac = (rc == 0 && row.PhysicalAddressLength == 6)
+                .then(|| row.PhysicalAddress[..6].try_into().unwrap());
+            finish(ip, mac);
+        });
+        if started.is_err() {
+            finish(ip, None);
+        }
     }
 }

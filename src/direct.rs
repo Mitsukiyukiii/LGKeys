@@ -390,7 +390,7 @@ mod tests {
     fn direct_read_only() {
         let mut connector = Companion::new(config_path().expect("Companion folder unavailable"));
         connector.read_only = true;
-        let deadline = || Instant::now() + Duration::from_secs(3);
+        let deadline = || Instant::now() + Duration::from_secs(5);
         let mut session = connector
             .connect(deadline())
             .expect("device identity conflict")

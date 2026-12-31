@@ -8,11 +8,24 @@ use std::{
     fs,
     net::Ipv4Addr,
     path::PathBuf,
+    sync::mpsc::{self, RecvTimeoutError, Sender},
     time::{Duration, Instant, SystemTime},
 };
 
 #[cfg(test)]
 mod tests;
+
+/// Results of lookups that run in the background.
+pub(crate) enum Seen {
+    // A webOS reply came from this address. Its MAC is still unchecked.
+    Hint(Ipv4Addr),
+    Mac(Ipv4Addr, Option<[u8; 6]>),
+    Searched,
+}
+
+// Windows repeats an unanswered ARP request after one second. A TV on Wi-Fi
+// often misses the first, so allow for two repeats before giving up.
+const PROBE: u64 = 2500;
 
 pub(crate) trait Lan {
     // Only dynamic entries matching a paired MAC on the saved address's LAN.
@@ -22,8 +35,9 @@ pub(crate) trait Lan {
         macs: &[[u8; 6]],
         deadline: Instant,
     ) -> Result<Vec<Ipv4Addr>, Failure>;
-    fn mac(&self, ip: Ipv4Addr, deadline: Instant) -> Result<Option<[u8; 6]>, Failure>;
-    fn refresh(&self, saved: Ipv4Addr, deadline: Instant) -> Vec<Ipv4Addr>;
+    // Neither call blocks. A probe sends one Mac, a search ends with Searched.
+    fn probe(&self, ip: Ipv4Addr, reply: &Sender<Seen>);
+    fn search(&self, saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>);
 }
 
 pub(crate) fn webos_reply(bytes: &[u8]) -> bool {
@@ -61,43 +75,78 @@ fn confirm(lan: &impl Lan, tv: &Pairing, ip: Ipv4Addr, end: Instant) -> Result<b
     if !ip.is_private() {
         return Ok(false);
     }
-    match lan.mac(ip, limit(end, 550)) {
-        Ok(mac) => Ok(mac.is_some_and(|m| tv.macs.contains(&m))),
-        Err(Failure::Timeout) if Instant::now() < end => Ok(false),
-        Err(e) => Err(e),
+    let (tx, rx) = mpsc::channel();
+    lan.probe(ip, &tx);
+    match rx.recv_timeout(limit(end, PROBE).saturating_duration_since(Instant::now())) {
+        Ok(Seen::Mac(_, mac)) => Ok(mac.is_some_and(|m| tv.macs.contains(&m))),
+        Err(_) if Instant::now() >= end => Err(Failure::Timeout),
+        _ => Ok(false),
     }
 }
 
 fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failure> {
-    // Windows can retain a stale address even after a successful DHCP move.
-    // Resolve the saved address first. A dead lease must not eat the whole budget.
-    let saved = confirm(lan, tv, tv.ip, end)?;
-    let mut found = saved.then_some(tv.ip);
+    if Instant::now() >= end {
+        return Err(Failure::Timeout);
+    }
+    // Windows can retain a stale address even after a successful DHCP move,
+    // and a dead lease takes seconds to fail. Check every address at once so
+    // a slow answer from one neither hides it nor delays the others.
+    let (tx, rx) = mpsc::channel();
+    lan.probe(tv.ip, &tx);
     let mut tried = vec![tv.ip];
-    for refresh in [false, true] {
-        let mut options = if refresh {
-            lan.refresh(tv.ip, limit(end, 1100))
-        } else {
-            Vec::new()
-        };
-        options.extend(lan.candidates(tv.ip, &tv.macs, end)?);
-        for candidate in options {
-            if tried.contains(&candidate) || !candidate.is_private() {
+    let mut pending = 1;
+    let mut options = lan.candidates(tv.ip, &tv.macs, end)?;
+    let mut found = None;
+    let mut until = end;
+    // Known addresses get a head start before any multicast.
+    let mut search_at = Some(limit(end, 300));
+    let mut searching = false;
+    loop {
+        for ip in std::mem::take(&mut options) {
+            if tried.contains(&ip) || !ip.is_private() {
                 continue;
             }
             if tried.len() >= 5 {
                 return Err(Failure::Unavailable);
             }
-            tried.push(candidate);
-            if confirm(lan, tv, candidate, end)? && found.replace(candidate).is_some() {
-                return Err(Failure::Unavailable);
-            }
+            tried.push(ip);
+            pending += 1;
+            lan.probe(ip, &tx);
         }
-        if let Some(live) = found {
-            return Ok(live);
+        if found.is_some() {
+            search_at = None;
+        } else if search_at.is_some_and(|at| pending == 0 || Instant::now() >= at) {
+            search_at = None;
+            searching = true;
+            lan.search(tv.ip, limit(end, 1500), &tx);
+        }
+        if pending == 0 && (found.is_some() || !searching) {
+            break;
+        }
+        let wake = search_at.unwrap_or(until).min(until);
+        match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+            Ok(Seen::Mac(ip, mac)) => {
+                pending -= 1;
+                if mac.is_some_and(|m| tv.macs.contains(&m)) {
+                    if found.replace(ip).is_some() {
+                        return Err(Failure::Unavailable);
+                    }
+                    // Briefly let a second match show that this is ambiguous.
+                    until = limit(end, 550);
+                }
+            }
+            Ok(Seen::Hint(ip)) => options.push(ip),
+            Ok(Seen::Searched) => {
+                searching = false;
+                if found.is_none() {
+                    options = lan.candidates(tv.ip, &tv.macs, end)?;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) if Instant::now() < until => {}
+            Err(_) => break,
         }
     }
-    Err(Failure::Unavailable)
+    found.ok_or(Failure::Unavailable)
 }
 
 struct Target {
@@ -147,7 +196,7 @@ impl<L: Lan, D: Direct> Companion<L, D> {
             _ => return Err(Failure::Unavailable),
         };
         self.paired = true;
-        let live = locate(&self.lan, &tv, limit(end, 2350))?;
+        let live = locate(&self.lan, &tv, limit(end, 3000))?;
         if self.timestamp() != stamp {
             return Err(Failure::Unavailable);
         }
