@@ -1,11 +1,12 @@
 # Microsoft Store submission draft
 
-Nothing here has been submitted. Fill in the reserved name before using it.
+Nothing here has been submitted. The name LGKeys is reserved in Partner Center.
 
 ## Settings
 
 | Field | Value |
 | --- | --- |
+| Name | LGKeys |
 | Product type | MSIX or PWA app |
 | Price | Free |
 | Audience | Private, with the tester group |
@@ -23,8 +24,9 @@ Change the OLED pixel brightness of a compatible LG TV from your Windows PC. Use
 - Keep it in the system tray while you work or play
 - Start it when you sign in, if you choose
 - Connect over your home network with no account
+- Free and open source under the MIT license: https://github.com/Mitsukiyukiii/LGKeys
 
-Based on LGTV Companion by Jörgen Persson and used under the MIT license. This app is not affiliated with or endorsed by LG Electronics or LGTV Companion.
+Based on LGTV Companion by Jörgen Persson, which is also MIT licensed. This app is not affiliated with or endorsed by LG Electronics or LGTV Companion.
 
 ## Why the app needs runFullTrust
 
@@ -40,6 +42,6 @@ To test: open the app, move the slider and release it. Close the panel to keep i
 
 ## Still needed
 
-- Reserved Store name, used in the package, description and these notes
+- Package name, publisher ID and publisher display name from the Product identity page, for the package build
 - At least one screenshot, taken from the packaged app
 - A short video of the app controlling the TV, so reviewers without one can see it work
