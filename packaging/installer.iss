@@ -65,14 +65,14 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if not CloseLGKeys then
-    Result := 'LGKeys is still running. Choose Options > Exit LGKeys, then try again.';
+    Result := 'LGKeys is still running. Right-click its tray icon, choose Exit LGKeys, then try again.';
 end;
 
 function InitializeUninstall: Boolean;
 begin
   Result := CloseLGKeys;
   if not Result then
-    SuppressibleMsgBox('LGKeys is still running. Choose Options > Exit LGKeys, then try again.',
+    SuppressibleMsgBox('LGKeys is still running. Right-click its tray icon, choose Exit LGKeys, then try again.',
       mbError, MB_OK, IDOK);
 end;
 
