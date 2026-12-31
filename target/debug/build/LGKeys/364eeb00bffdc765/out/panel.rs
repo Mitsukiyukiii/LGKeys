@@ -3434,7 +3434,7 @@ mod slint_generatedPanelWindow {
              pub (super) fn accessible_role (self : :: core :: pin :: Pin < & Self > , index : u32) -> sp :: AccessibleRole {
                  let _self = self ;
                  match index {
-                     0u32 => sp :: r#AccessibleRole :: r#Switch , _ => sp :: AccessibleRole :: default () , }
+                     0u32 => sp :: r#AccessibleRole :: r#Checkbox , _ => sp :: AccessibleRole :: default () , }
                  }
              pub (super) fn accessible_string_property (self : :: core :: pin :: Pin < & Self > , index : u32 , what : sp :: AccessibleStringProperty , result : & mut sp :: SharedString ,) -> bool {
                  let _self = self ;
@@ -3993,8 +3993,8 @@ mod slint_generatedPanelWindow {
              pub (super) fn accessible_role (self : :: core :: pin :: Pin < & Self > , index : u32) -> sp :: AccessibleRole {
                  let _self = self ;
                  match index {
-                     0u32 => sp :: r#AccessibleRole :: r#RadioButton , 4u32 => sp :: r#AccessibleRole :: r#Text , 4u32 => InnerChoice_root_1 :: FIELD_OFFSETS . label_5 () . apply_pin (_self) . accessible_role (0) , _ => sp 
-                    :: AccessibleRole :: default () , }
+                     0u32 => sp :: r#AccessibleRole :: r#Button , 4u32 => sp :: r#AccessibleRole :: r#Text , 4u32 => InnerChoice_root_1 :: FIELD_OFFSETS . label_5 () . apply_pin (_self) . accessible_role (0) , _ => sp :: 
+                    AccessibleRole :: default () , }
                  }
              pub (super) fn accessible_string_property (self : :: core :: pin :: Pin < & Self > , index : u32 , what : sp :: AccessibleStringProperty , result : & mut sp :: SharedString ,) -> bool {
                  let _self = self ;
@@ -8708,8 +8708,8 @@ mod slint_generatedPanelWindow {
          fn accessible_role (self : :: core :: pin :: Pin < & Self > , index : u32) -> sp :: AccessibleRole {
              let _self = self ;
              match index {
-                 1u32 => sp :: r#AccessibleRole :: r#Text , 6u32 => sp :: r#AccessibleRole :: r#Switch , 7u32 => sp :: r#AccessibleRole :: r#Text , 15u32 => sp :: r#AccessibleRole :: r#Text , 16u32 => sp :: r#AccessibleRole 
-                :: r#RadioButton , 17u32 => sp :: r#AccessibleRole :: r#RadioButton , 29u32 => sp :: r#AccessibleRole :: r#Button , 30u32 => sp :: r#AccessibleRole :: r#Text , 1u32 => InnerPanelWindow_root_1_rectangle_23_empty_28 
+                 1u32 => sp :: r#AccessibleRole :: r#Text , 6u32 => sp :: r#AccessibleRole :: r#Checkbox , 7u32 => sp :: r#AccessibleRole :: r#Text , 15u32 => sp :: r#AccessibleRole :: r#Text , 16u32 => sp :: r#AccessibleRole 
+                :: r#Button , 17u32 => sp :: r#AccessibleRole :: r#Button , 29u32 => sp :: r#AccessibleRole :: r#Button , 30u32 => sp :: r#AccessibleRole :: r#Text , 1u32 => InnerPanelWindow_root_1_rectangle_23_empty_28 
                 :: FIELD_OFFSETS . heading_29 () . apply_pin (_self) . accessible_role (0) , 7u32 => InnerPanelWindow_root_1_rectangle_23_empty_28 :: FIELD_OFFSETS . label_33 () . apply_pin (_self) . accessible_role (0) 
                 , 6u32 => InnerPanelWindow_root_1_rectangle_23_empty_28 :: FIELD_OFFSETS . toggle_38 () . apply_pin (_self) . accessible_role (0) , 8u32 ..= 12u32 => InnerPanelWindow_root_1_rectangle_23_empty_28 :: FIELD_OFFSETS 
                 . toggle_38 () . apply_pin (_self) . accessible_role (index - 8u32 + 1) , 15u32 => InnerPanelWindow_root_1_rectangle_23_empty_28 :: FIELD_OFFSETS . label_42 () . apply_pin (_self) . accessible_role (0) 
