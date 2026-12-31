@@ -195,6 +195,19 @@ fn model_label_filters_unexpected_output() {
 }
 
 #[test]
+fn title_uses_the_common_model_name() {
+    for (full, short) in [
+        ("OLED55G5WUA.DUSQDJR", "G5"),
+        ("OLED65C3PUA", "C3"),
+        ("OLED48CX6LB", "OLED48CX6LB"),
+        ("OLED55", "OLED55"),
+        ("55UK6300PUE", "55UK6300PUE"),
+    ] {
+        assert_eq!(short_model(full), short);
+    }
+}
+
+#[test]
 fn worker_coalesces_writes_and_waits_for_an_actual_match() {
     use std::{collections::VecDeque, sync::mpsc};
 

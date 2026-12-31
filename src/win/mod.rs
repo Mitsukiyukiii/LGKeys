@@ -307,7 +307,10 @@ impl App {
             RESULT => {
                 while let Ok(event) = self.events.try_recv() {
                     match event {
-                        Event::Model(label) => self.ui.set_model(format!("LG {label}").into()),
+                        Event::Model(label) => {
+                            self.ui.set_name(format!("LG {}", short_model(&label)).into());
+                            self.ui.set_model(label.into());
+                        }
                         Event::Checking(id) => {
                             let mut p = self.panel.borrow_mut();
                             if id == p.revision {
@@ -461,7 +464,8 @@ pub fn run() -> Result<(), String> {
             .collect();
         ui.set_free(ModelRc::new(VecModel::from(free)));
         ui.set_app_icon(picture(64, &logo::tile(64)));
-        ui.set_model("LG TV".into());
+        ui.set_name("LG TV".into());
+        ui.set_model("Not known yet".into());
         ui.set_last_checked("Not yet".into());
         ui.set_version(env!("CARGO_PKG_VERSION").into());
 

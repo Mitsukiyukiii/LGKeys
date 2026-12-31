@@ -406,6 +406,7 @@ component Row inherits Rectangle {
 export component PanelWindow inherits Window {
     in property <image> logo;
     in property <image> app-icon;
+    in property <string> name;
     in property <string> model;
     in property <string> connection;
     in property <string> status;
@@ -467,7 +468,7 @@ export component PanelWindow inherits Window {
             title := Label {
                 x: 59px;
                 height: 100%;
-                text: root.model;
+                text: root.name;
                 font-size: 15px;
                 font-weight: 600;
             }
@@ -620,8 +621,8 @@ export component PanelWindow inherits Window {
                 height: 50px;
                 spacing: 24px;
 
-                for name[i] in ["App", "TV connection"]: Tab {
-                    text: name;
+                for tab-name[i] in ["App", "TV connection"]: Tab {
+                    text: tab-name;
                     on: root.tab == i;
                     clicked => {
                         root.tab = i;

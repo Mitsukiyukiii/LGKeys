@@ -41,7 +41,8 @@ fn draw_all() {
     ui.set_free(ModelRc::new(VecModel::from(
         (0..11).map(|i| i != 7).collect::<Vec<_>>(),
     )));
-    ui.set_model("LG OLED65G5".into());
+    ui.set_name("LG G5".into());
+    ui.set_model("OLED55G5WUA".into());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_last_checked("1:58 PM".into());
     ui.set_at_sign_in(true);

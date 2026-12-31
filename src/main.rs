@@ -114,6 +114,18 @@ fn parse_model(raw: &str) -> Option<String> {
     .then(|| name.to_string())
 }
 
+// OLED55G5WUA.DUSQDJR is the G5 to everyone but LG.
+fn short_model(name: &str) -> &str {
+    let Some(rest) = name.strip_prefix("OLED") else {
+        return name;
+    };
+    let series = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    match series.as_bytes() {
+        [letter, digit, ..] if letter.is_ascii_uppercase() && digit.is_ascii_digit() => &series[..2],
+        _ => name,
+    }
+}
+
 fn read(exe: &Path, deadline: Instant) -> Result<u8, Failure> {
     parse_level(&run_cli(exe, Action::Read, deadline)?).ok_or(Failure::Readback)
 }
