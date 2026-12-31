@@ -277,7 +277,8 @@ component Toggle inherits Press {
     in property <bool> on;
     width: 52px;
     height: 44px;
-    accessible-role: switch;
+    // Slint 1.19 does not let screen readers focus the switch and radio roles.
+    accessible-role: checkbox;
     accessible-label: root.label;
     accessible-checkable: true;
     accessible-checked: root.on;
@@ -310,7 +311,7 @@ component Choice inherits Press {
     in property <bool> on;
     width: 70px;
     height: 44px;
-    accessible-role: radio-button;
+    accessible-role: button;
     accessible-label: root.text;
     accessible-checkable: true;
     accessible-checked: root.on;

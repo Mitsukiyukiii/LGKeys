@@ -43,7 +43,7 @@ function Tree($title) {
 }
 function Press($name) {
     $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
-    $e = $root.FindFirst('Children', $byPid).FindFirst('Descendants', $c)
+    $e = $root.FindFirst('Children', $byPid).FindAll('Descendants', $c) | Where-Object { $_.Current.ControlType -ne [Windows.Automation.ControlType]::Text } | Select-Object -First 1
     if (-not $e) { return "press ${name}: not found" }
     foreach ($id in [Windows.Automation.InvokePattern]::Pattern, [Windows.Automation.TogglePattern]::Pattern, [Windows.Automation.SelectionItemPattern]::Pattern) {
         $o = $null
