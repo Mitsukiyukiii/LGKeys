@@ -1,10 +1,15 @@
 # LGKeys
 
-A Windows tray app for LG OLED brightness. It uses [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) and checks the level reported by the TV after each change.
+> [!WARNING]
+> **This is a personal project, it is 100% vibe coded, and it is not ready for release.** I don't recommend using it yet. There is no download, things will break or change, and `main` may contain code that has not been tested on a real TV.
+
+LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and hotkeys, then checks the level the TV reports. That is all it does today. For what might come next, see the [tentative ideas](IDEAS.md).
+
+**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** LGKeys adapts parts of that project and needs it installed and paired with your TV. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
 
 ## Use
 
-Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`.
+Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
 - Drag the slider and release to apply, or click a preset. The panel shows the requested level and the last confirmed reading. It displays the TV model when available.
 - **Refresh** reads the TV. After a timeout or mismatch, **Retry** repeats the last request. Use **Options → Read current brightness** to check without resending.
@@ -36,10 +41,19 @@ Choose **Options → Profile next drag**, dismiss the prompt and drag the title 
 
 ## Build
 
-With [Rust](https://rustup.rs/) installed on Windows, run `cargo build --release --locked` and open `target\release\LGKeys.exe`.
+You need Windows and:
+
+1. [Rust](https://rustup.rs/), with the default MSVC toolchain.
+2. The Microsoft C++ build tools and a Windows SDK. The **Desktop development with C++** workload in the Visual Studio installer includes both. The Rust installer offers to set them up if they are missing, and [rustup's guide](https://rust-lang.github.io/rustup/installation/windows-msvc.html) covers the manual steps.
+
+Then run `cargo build --release --locked` and open `target\release\LGKeys.exe`.
+
+The executable is unsigned, so Windows Smart App Control may block it. It can also block the build itself.
 
 Run `cargo test --locked` for offline tests. On a Windows PC with the paired TV already on, `cargo test --locked -- --ignored --exact direct::tests::direct_read_only` checks two brightness reads and a model lookup on the same direct connection. It bypasses CLI fallback and does not change settings.
 
 ## Acknowledgments
 
 Portions adapted from LGTV Companion v5.7.0 by Jörgen Persson. Copyright (c) 2021-2026 Jörgen Persson. MIT licensed. See the [manifest source and edits](third_party/LGTVCompanion/README.md) and [complete license](third_party/LGTVCompanion/LICENSE). Include that license and applicable dependency notices when distributing LGKeys.
+
+That license covers the LGTV Companion portions. A license for LGKeys' own code has not been chosen yet.
