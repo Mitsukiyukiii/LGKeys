@@ -79,7 +79,7 @@ fi
         }
         drop(tx);
         let got = std::cell::Cell::new(None);
-        worker(&exe, rx, |event| {
+        worker(backend::Cli(&exe), rx, |event| {
             if let Event::Done(id, r) = event {
                 got.set(Some((id, r)));
             }
@@ -106,7 +106,7 @@ fi
     let (tx, rx) = std::sync::mpsc::channel();
     let (out, events) = std::sync::mpsc::channel();
     let path = exe.clone();
-    let handle = thread::spawn(move || worker(&path, rx, |e| out.send(e).unwrap()));
+    let handle = thread::spawn(move || worker(backend::Cli(&path), rx, |e| out.send(e).unwrap()));
     tx.send(Request::new(1, Some(40))).unwrap();
     assert!(matches!(events.recv().unwrap(), Event::Checking(1)));
     tx.send(Request::new(2, Some(50))).unwrap();
@@ -188,4 +188,41 @@ fn model_label_filters_unexpected_output() {
     ] {
         assert!(parse_model(bad).is_none());
     }
+}
+
+#[test]
+fn worker_coalesces_writes_and_waits_for_an_actual_match() {
+    use std::{collections::VecDeque, sync::mpsc};
+
+    struct Script(VecDeque<Result<u8, Failure>>);
+    impl backend::Tv for Script {
+        fn set(&mut self, level: u8, _: Instant) -> Result<(), Failure> {
+            assert_eq!(level, 60);
+            Ok(())
+        }
+        fn read(&mut self, _: Instant) -> Result<u8, Failure> {
+            self.0.pop_front().expect("unexpected extra read")
+        }
+        fn model(&mut self, _: Instant) -> Result<String, Failure> {
+            panic!("disconnected worker should exit before model lookup")
+        }
+    }
+
+    let run = |reads: Vec<Result<u8, Failure>>| {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Request::new(1, Some(30))).unwrap();
+        tx.send(Request::new(2, Some(60))).unwrap();
+        // A disconnected sender skips real-time waits without skipping verification.
+        drop(tx);
+        let events = std::cell::RefCell::new(Vec::new());
+        worker(Script(reads.into()), rx, |e| events.borrow_mut().push(e));
+        let events = events.into_inner();
+        let [Event::Checking(2), Event::Done(2, result)] = events.as_slice() else {
+            panic!("expected only the latest request");
+        };
+        *result
+    };
+    assert_eq!(run(vec![Ok(30), Ok(60)]), Ok(60));
+    assert_eq!(run(vec![Ok(30), Ok(40), Ok(50)]), Ok(50));
+    assert_eq!(run(vec![Err(Failure::Timeout)]), Err(Failure::Timeout));
 }

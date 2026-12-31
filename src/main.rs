@@ -241,17 +241,43 @@ fn coalesce(mut r: Request, queue: &Receiver<Request>) -> Request {
     }
 }
 
-fn worker(exe: &Path, queue: Receiver<Request>, reply: impl Fn(Event)) {
+fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Event)) {
     let mut pending = None;
-    'next: while let Some(first) = pending.take().or_else(|| queue.recv().ok()) {
+    let mut model_pending = false;
+    let mut model_attempted = false;
+    'next: loop {
+        // Query the model once after a successful read, giving user input priority.
+        // The model shares this worker's registered connection.
+        let first = if let Some(next) = pending.take() {
+            next
+        } else if model_pending {
+            match queue.recv_timeout(Duration::from_millis(200)) {
+                Ok(next) => next,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    model_attempted = true;
+                    model_pending = false;
+                    if let Ok(name) = tv.model(Instant::now() + Duration::from_secs(3)) {
+                        reply(Event::Model(name));
+                    }
+                    continue;
+                }
+            }
+        } else {
+            let Ok(next) = queue.recv() else { return };
+            next
+        };
         let req = coalesce(first, &queue);
         let deadline = req.at + BUDGET;
-        let done = |r| reply(Event::Done(req.revision, r));
+        let mut done = |r: Result<u8, Failure>| {
+            model_pending |= r.is_ok() && !model_attempted;
+            reply(Event::Done(req.revision, r));
+        };
         let Some(target) = req.target else {
-            done(read(exe, deadline));
+            done(tv.read(deadline));
             continue;
         };
-        if let Err(err) = run_cli(exe, Action::Set(target), deadline) {
+        if let Err(err) = tv.set(target, deadline) {
             done(Err(err));
             continue;
         }
@@ -268,7 +294,7 @@ fn worker(exe: &Path, queue: Receiver<Request>, reply: impl Fn(Event)) {
                 done(Err(Failure::Timeout));
                 continue 'next;
             }
-            let result = read(exe, deadline);
+            let result = tv.read(deadline);
             if result.is_err() || result == Ok(target) || ms == 480 {
                 done(result);
                 continue 'next;
@@ -276,7 +302,15 @@ fn worker(exe: &Path, queue: Receiver<Request>, reply: impl Fn(Event)) {
         }
     }
 }
+mod backend;
+mod companion;
+#[cfg(windows)]
+mod direct;
+#[cfg(windows)]
+mod lan;
 mod profile;
+mod recovery;
+mod webos;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]

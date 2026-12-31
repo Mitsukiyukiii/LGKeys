@@ -311,7 +311,8 @@ pub fn run() -> Result<(), String> {
             PostMessageW(previous, SHOW, 0, 0);
             return Ok(());
         }
-        if !exe.is_file() {
+        let config = direct::config_path().ok_or("Companion configuration folder unavailable.")?;
+        if !exe.is_file() && !config.is_file() {
             return Err("Install LGTV Companion in its default folder and pair Device1.".into());
         }
         let dpi = GetDpiForSystem().max(96) as i32;
@@ -456,26 +457,8 @@ pub fn run() -> Result<(), String> {
                     PostMessageW(address as HWND, RESULT, 0, 0);
                 }
             };
-            let model_started = Cell::new(false);
-            worker(&exe, rx, |event| {
-                let lookup = matches!(event, Event::Done(_, Ok(_))) && !model_started.replace(true);
-                post(event);
-                if lookup {
-                    let deliver = post.clone();
-                    let path = exe.clone();
-                    thread::spawn(move || {
-                        if let Ok(raw) = run_cli(
-                            &path,
-                            Action::Model,
-                            Instant::now() + Duration::from_secs(3),
-                        ) {
-                            if let Some(name) = parse_model(&raw) {
-                                deliver(Event::Model(name));
-                            }
-                        }
-                    });
-                }
-            });
+            let tv = backend::Backend::new(direct::Companion::new(config), backend::Cli(&exe));
+            worker(tv, rx, post);
         });
         APP.with(|slot| {
             let a = slot.get_or_init(|| App {
