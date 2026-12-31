@@ -46,6 +46,7 @@ function Write-SunIcon([string] $Path) {
 # Ship the notices for adapted code and linked crates.
 function Copy-Licenses([string] $Destination) {
     $root = Split-Path $PSScriptRoot -Parent
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $Destination 'LGKeys.txt')
     Copy-Item (Join-Path $root 'third_party\LGTVCompanion\LICENSE') (Join-Path $Destination 'LGTVCompanion.txt')
     $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
     $lock = [IO.File]::ReadAllText((Join-Path $root 'Cargo.lock'))
