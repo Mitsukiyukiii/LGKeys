@@ -19,6 +19,7 @@ use windows_sys::{
 };
 
 mod draw;
+mod package;
 mod tray;
 
 const CLASS: PCWSTR = w!("LGKeys.BrightnessPanel");
@@ -28,6 +29,8 @@ const TRAY: u32 = WM_APP + 1;
 const SHOW: u32 = WM_APP + 2;
 const RESULT: u32 = WM_APP + 3;
 const REPORT: u32 = WM_APP + 4;
+// Posted by packaging/installer.iss. WM_CLOSE only hides the panel.
+const QUIT: u32 = WM_APP + 5;
 const BASE: usize = 0x4700;
 const FIRST: usize = 100;
 const REFRESH: usize = 110;
@@ -246,6 +249,9 @@ impl App {
                 }
             }
             SHOW => self.open(),
+            QUIT => {
+                DestroyWindow(h);
+            }
             TRAY => match lp as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_SELECT | NIN_KEYSELECT => self.open(),
                 WM_RBUTTONUP | WM_CONTEXTMENU => self.menu(false),
@@ -477,10 +483,8 @@ pub fn run() -> Result<(), String> {
                 has_icon: Cell::new(false),
             });
             a.has_icon.set(a.notify(NIM_ADD));
-            if !env::args_os().any(|arg| arg == "--tray")
-                || !a.has_icon.get()
-                || a.keys.len() != KEYS.len()
-            {
+            let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
+            if !quiet || !a.has_icon.get() || a.keys.len() != KEYS.len() {
                 a.open();
             }
         });

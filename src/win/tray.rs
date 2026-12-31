@@ -16,6 +16,9 @@ fn command() -> Result<Vec<u16>, String> {
 }
 
 unsafe fn enabled() -> bool {
+    if package::packaged() {
+        return package::startup_enabled();
+    }
     let mut buf = [0u16; 260];
     let mut bytes = std::mem::size_of_val(&buf) as u32;
     let result = RegGetValueW(
@@ -31,6 +34,9 @@ unsafe fn enabled() -> bool {
 }
 
 unsafe fn toggle() -> Result<(), String> {
+    if package::packaged() {
+        return package::toggle_startup();
+    }
     let code = if enabled() {
         RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME)
     } else {
