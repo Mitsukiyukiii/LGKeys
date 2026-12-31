@@ -6,19 +6,20 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  # Link the C runtime so the package needs no Visual C++ framework.
+  RUSTFLAGS: -C target-feature=+crt-static
+
 permissions:
   contents: read
 
 jobs:
-  windows:
+  checks:
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      # Link the C runtime so the package needs no Visual C++ framework.
-      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
-      - name: Test and build
+      - name: Format, lint and test
         shell: pwsh
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
@@ -26,8 +27,31 @@ jobs:
           $steps = @(
             @('fmt', '--all', '--', '--check'),
             @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings'),
-            @('test', '--locked'),
-            @('build', '--release', '--locked')
+            @('test', '--locked')
+          )
+          foreach ($step in $steps) {
+            $log = & cargo @step 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable shown
+            $code = $LASTEXITCODE
+            $shown | Write-Host
+            if ($code) {
+              $tail = ($log | Select-Object -Last 60) -join '%0A'
+              Write-Host "::error title=cargo $($step[0])::$tail"
+              exit 1
+            }
+          }
+
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          $steps = @(
+            ,@('build', '--release', '--locked')
           )
           foreach ($step in $steps) {
             $log = & cargo @step 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable shown
