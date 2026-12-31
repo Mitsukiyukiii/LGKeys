@@ -308,7 +308,8 @@ impl App {
                 while let Ok(event) = self.events.try_recv() {
                     match event {
                         Event::Model(label) => {
-                            self.ui.set_name(format!("LG {}", short_model(&label)).into());
+                            self.ui
+                                .set_name(format!("LG {}", short_model(&label)).into());
                             self.ui.set_model(label.into());
                         }
                         Event::Checking(id) => {

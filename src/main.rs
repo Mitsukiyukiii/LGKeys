@@ -121,7 +121,9 @@ fn short_model(name: &str) -> &str {
     };
     let series = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     match series.as_bytes() {
-        [letter, digit, ..] if letter.is_ascii_uppercase() && digit.is_ascii_digit() => &series[..2],
+        [letter, digit, ..] if letter.is_ascii_uppercase() && digit.is_ascii_digit() => {
+            &series[..2]
+        }
         _ => name,
     }
 }
