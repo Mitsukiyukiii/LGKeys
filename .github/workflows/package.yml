@@ -1,0 +1,71 @@
+name: Test and package
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Link the C runtime so the package needs no Visual C++ framework.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test and build
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          $steps = @(
+            @('fmt', '--all', '--', '--check'),
+            @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings'),
+            @('test', '--locked'),
+            @('build', '--release', '--locked')
+          )
+          foreach ($step in $steps) {
+            $log = & cargo @step 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable shown
+            $code = $LASTEXITCODE
+            $shown | Write-Host
+            if ($code) {
+              $tail = ($log | Select-Object -Last 60) -join '%0A'
+              Write-Host "::error title=cargo $($step[0])::$tail"
+              exit 1
+            }
+          }
+      - name: Build MSIX
+        shell: powershell
+        env:
+          # Set these repository variables to the values on the Partner Center
+          # Product identity page before building a package to submit.
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME || 'LGKeys.Test' }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER || 'CN=LGKeys-Test' }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME || 'LGKeys Test' }}
+          STORE_DISPLAY_NAME: ${{ vars.STORE_DISPLAY_NAME || 'LGKeys Test' }}
+        run: |
+          try {
+            ./packaging/build-msix.ps1 -Exe target/release/LGKeys.exe -Version "1.0.$env:GITHUB_RUN_NUMBER.0" `
+              -IdentityName $env:STORE_IDENTITY_NAME -Publisher $env:STORE_PUBLISHER `
+              -PublisherDisplayName $env:STORE_PUBLISHER_NAME -DisplayName $env:STORE_DISPLAY_NAME
+          } catch { Write-Host "::error title=Build MSIX::$_"; exit 1 }
+      - name: Smoke test
+        shell: powershell
+        env:
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER || 'CN=LGKeys-Test' }}
+        run: |
+          try {
+            ./packaging/smoke-test.ps1 -Msix (Get-Item dist/*.msix).FullName -Publisher $env:STORE_PUBLISHER
+          } catch { Write-Host "::error title=Smoke test::$_"; exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LGKeys-msix
+          path: |
+            dist/*.msix
+            dist/*.png
+          if-no-files-found: error

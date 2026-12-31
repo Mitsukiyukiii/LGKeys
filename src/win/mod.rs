@@ -19,6 +19,7 @@ use windows_sys::{
 };
 
 mod draw;
+mod package;
 mod tray;
 
 const CLASS: PCWSTR = w!("LGKeys.BrightnessPanel");
@@ -477,10 +478,8 @@ pub fn run() -> Result<(), String> {
                 has_icon: Cell::new(false),
             });
             a.has_icon.set(a.notify(NIM_ADD));
-            if !env::args_os().any(|arg| arg == "--tray")
-                || !a.has_icon.get()
-                || a.keys.len() != KEYS.len()
-            {
+            let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
+            if !quiet || !a.has_icon.get() || a.keys.len() != KEYS.len() {
                 a.open();
             }
         });
