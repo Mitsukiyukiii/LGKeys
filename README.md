@@ -52,8 +52,10 @@ The executable is unsigned, so Windows Smart App Control may block it. It can al
 
 Run `cargo test --locked` for offline tests. On a Windows PC with the paired TV already on, `cargo test --locked -- --ignored --exact direct::tests::direct_read_only` checks two brightness reads and a model lookup on the same direct connection. It bypasses CLI fallback and does not change settings.
 
+## License
+
+LGKeys is [MIT licensed](LICENSE). The portions adapted from LGTV Companion keep their own MIT copyright notice, below.
+
 ## Acknowledgments
 
-Portions adapted from LGTV Companion v5.7.0 by Jörgen Persson. Copyright (c) 2021-2026 Jörgen Persson. MIT licensed. See the [manifest source and edits](third_party/LGTVCompanion/README.md) and [complete license](third_party/LGTVCompanion/LICENSE). Include that license and applicable dependency notices when distributing LGKeys.
-
-That license covers the LGTV Companion portions. A license for LGKeys' own code has not been chosen yet.
+Portions adapted from LGTV Companion v5.7.0 by Jörgen Persson. Copyright (c) 2021-2026 Jörgen Persson. MIT licensed. See the [manifest source and edits](third_party/LGTVCompanion/README.md) and [complete license](third_party/LGTVCompanion/LICENSE). Include that license, the LGKeys license and applicable dependency notices when distributing LGKeys.
