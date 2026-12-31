@@ -1,24 +1,2 @@
-exit 101, 159 s
-    Updating crates.io index
-error: use of deprecated method `slint::Window::try_dispatch_event`: use `dispatch_event_with_result` instead
-  --> src\win\screens.rs:51:10
-   |
-51 |         .try_dispatch_event(WindowEvent::ScaleFactorChanged {
-   |          ^^^^^^^^^^^^^^^^^^
-   |
-   = note: `-D deprecated` implied by `-D warnings`
-   = help: to override `-D warnings` add `#[allow(deprecated)]`
-
-error: using `chunks_exact_mut` with a constant chunk size
-  --> src\win\tray.rs:12:25
-   |
-12 |     for pixel in pixels.chunks_exact_mut(4) {
-   |                         ^^^^^^^^^^^^^^^^^^^ help: consider using `as_chunks_mut` instead: `as_chunks_mut::<4>().0`
-   |
-   = help: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#chunks_exact_to_as_chunks
-   = note: `-D clippy::chunks-exact-to-as-chunks` implied by `-D warnings`
-   = help: to override `-D warnings` add `#[allow(clippy::chunks_exact_to_as_chunks)]`
-
-error: could not compile `LGKeys` (bin "LGKeys") due to 1 previous error
-warning: build failed, waiting for other jobs to finish...
-error: could not compile `LGKeys` (bin "LGKeys" test) due to 2 previous errors
+exit 0, 8 s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.27s

@@ -1,2 +1,2 @@
-exit 0, 290 s
-    Finished `release` profile [optimized] target(s) in 4m 50s
+exit 0, 64 s
+    Finished `release` profile [optimized] target(s) in 1m 04s
