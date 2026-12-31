@@ -27,10 +27,10 @@ foreach ($key in $values.Keys) {
 }
 [IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) 'AppxManifest.xml'), $xml)
 
-Write-Sun 50 (Join-Path $assets.FullName 'StoreLogo.png')
-Write-Sun 44 (Join-Path $assets.FullName 'Square44x44Logo.png')
-Write-Sun 150 (Join-Path $assets.FullName 'Square150x150Logo.png')
-Write-Sun 300 (Join-Path (Resolve-Path $OutDir) 'StoreListingLogo-300.png')
+Write-Logo 50 (Join-Path $assets.FullName 'StoreLogo.png')
+Write-Logo 44 (Join-Path $assets.FullName 'Square44x44Logo.png')
+Write-Logo 150 (Join-Path $assets.FullName 'Square150x150Logo.png')
+Write-Logo 300 (Join-Path (Resolve-Path $OutDir) 'StoreListingLogo-300.png')
 
 Copy-Licenses $licenses.FullName
 

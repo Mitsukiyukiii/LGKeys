@@ -11,10 +11,10 @@ LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and h
 
 Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
-- Drag the slider and release to apply, or click a preset. The panel shows the requested level and the last confirmed reading. It displays the TV model when available.
-- **Refresh** reads the TV. After a timeout or mismatch, **Retry** repeats the last request. Use **Options → Read current brightness** to check without resending.
-- Close the panel or press **Esc** to keep the hotkeys running. Click the sun in the system tray to reopen it.
-- **Options** lists shortcut conflicts, lets you toggle **Start at sign-in**, and offers **Exit LGKeys** to release the hotkeys. Right-clicking the tray icon opens the same menu.
+- Drag the slider and release to apply, or click a shade. The line under **OLED brightness** says when the TV has taken the level, and the window shows the TV model when available.
+- **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
+- Close the window or press **Esc** to keep the hotkeys running. Click the TV icon in the system tray to reopen it.
+- **Settings** has starting at sign-in, dark or light, a manual TV check and **Exit**, which releases the hotkeys. A shade marked **Shortcut in use** means another app has that hotkey.
 - Sign-in startup is optional and uses the current executable path. Turn it off before moving or deleting the app. For a silent launch, use `LGKeys.exe --tray`.
 
 Hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For minimum brightness, press the key left of **1** without Shift.
@@ -29,15 +29,11 @@ LGKeys uses the existing Device1 pairing and one encrypted WebSocket for OLED pi
 
 Direct mode requires Companion's encrypted connection setting, a private IPv4 address and a matching TV MAC on the same Ethernet or Wi-Fi subnet. Use this on a trusted home network. LGKeys remembers the TV certificate for the life of the process.
 
-If the router changes the address, LGKeys checks the saved address and any matching entries in Windows' local neighbor table when it connects or needs the CLI. If none answers promptly, it also searches the local network for webOS TVs, sending the request twice because Wi-Fi can drop it. It checks the actual hardware address before using a candidate, and allows about three seconds because a TV on Wi-Fi can miss the first check. An ambiguous device, changed certificate or unverified move stops the operation. If the TV is asleep or unreachable, wake it and use **Refresh**.
+If the router changes the address, LGKeys checks the saved address and any matching entries in Windows' local neighbor table when it connects or needs the CLI. If none answers promptly, it also searches the local network for webOS TVs, sending the request twice because Wi-Fi can drop it. It checks the actual hardware address before using a candidate, and allows about three seconds because a TV on Wi-Fi can miss the first check. An ambiguous device, changed certificate or unverified move stops the operation. If the TV is asleep or unreachable, wake it and use **Settings → TV connection → Check now**.
 
 After verifying a move, LGKeys updates only `Device1.IP` in Companion's configuration so the next CLI process uses the same address. It checks for concurrent edits and keeps no second pairing file. If the file is locked or read-only, a verified direct session can still work, but the CLI cannot use a stale address. LGKeys does not restart Companion's service. Reopen any Companion settings window left open during a move before applying edits.
 
 If direct connection setup fails, LGKeys uses the CLI and tries a direct connection again on a later request after 15 seconds. After 30 seconds of inactivity it checks the socket before sending a change. If the connection fails during a write, LGKeys checks the level via the CLI before offering Retry. It never automatically repeats a possibly applied write. Only a matching TV readback verifies a change.
-
-## Measure window movement
-
-Choose **Options → Profile next drag**, dismiss the prompt and drag the title bar continuously for 3–5 seconds. The report shows move intervals and time spent handling messages and painting. It stays in memory. These measurements cannot establish display or remote streaming latency.
 
 ## Build
 
@@ -59,3 +55,7 @@ LGKeys is [MIT licensed](LICENSE). The portions adapted from LGTV Companion keep
 ## Acknowledgments
 
 Portions adapted from LGTV Companion v5.7.0 by Jörgen Persson. Copyright (c) 2021-2026 Jörgen Persson. MIT licensed. See the [manifest source and edits](third_party/LGTVCompanion/README.md) and [complete license](third_party/LGTVCompanion/LICENSE). Include that license, the LGKeys license and applicable dependency notices when distributing LGKeys.
+
+The window is built with [Slint](https://slint.dev), used under its [royalty-free license](https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md), and set in [Archivo](https://github.com/Omnibus-Type/Archivo), under the [SIL Open Font License](ui/fonts/OFL.txt).
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)

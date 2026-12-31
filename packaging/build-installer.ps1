@@ -14,7 +14,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'Licenses') | Out-Null
 Copy-Item $Exe (Join-Path $stage 'LGKeys.exe')
 Copy-Licenses (Join-Path $stage 'Licenses')
 Compress-Archive "$stage\*" (Join-Path $out "LGKeys-$version-portable-x64.zip") -Force
-Write-SunIcon (Join-Path $stage 'LGKeys.ico')
+Write-LogoIcon (Join-Path $stage 'LGKeys.ico')
 
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 not found.' }
