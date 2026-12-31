@@ -1,0 +1,140 @@
+size: 9.38 MB
+tray only: private 3 MB, working set 18.3 MB, cpu 0.03 s
+alive after open: True
+open: private 5.2 MB, working set 24.7 MB, cpu 0.06 s
+--- simple
+window 'LGKeys' 132,350,880,358
+  Image '' focus=False 160,518,22,22
+  Text 'LG TV' focus=False 191,507,43,44
+  Text 'Not responding' focus=False 243,507,103,44
+  Button 'Close to the tray' focus=True 964,350,48,44
+  Text '×' focus=False 964,350,48,44
+  Text '–' focus=False 160,398,150,142
+  Text 'OLED brightness' focus=False 332,472,158,27
+  Text 'LGTV Companion can’t start' focus=False 332,500,201,30
+  Button 'Retry' focus=True 543,501,58,28
+  Text 'Retry' focus=False 543,501,58,28
+  Slider 'OLED brightness' focus=True 160,544,824,44
+  Button 'Set brightness to 0, Ctrl Alt ~' focus=True 160,594,69,86
+  Text '0' focus=False 169,601,14,26
+  Text 'Ctrl Alt' focus=False 169,639,39,15
+  Text '~' focus=False 169,655,9,15
+  Button 'Set brightness to 10, Ctrl Alt 1' focus=True 235,594,69,86
+  Text '10' focus=False 244,601,27,26
+  Text 'Ctrl Alt' focus=False 244,639,39,15
+  Text '1' focus=False 244,655,7,15
+  Button 'Set brightness to 20, Ctrl Alt 2' focus=True 310,594,69,86
+  Text '20' focus=False 319,601,27,26
+  Text 'Ctrl Alt' focus=False 319,639,39,15
+  Text '2' focus=False 319,655,8,15
+  Button 'Set brightness to 30, Ctrl Alt 3' focus=True 386,594,69,86
+  Text '30' focus=False 395,601,27,26
+  Text 'Ctrl Alt' focus=False 395,639,39,15
+  Text '3' focus=False 395,655,8,15
+  Button 'Set brightness to 40, Ctrl Alt 4' focus=True 461,594,69,86
+  Text '40' focus=False 470,601,27,26
+  Text 'Ctrl Alt' focus=False 470,639,39,15
+  Text '4' focus=False 470,655,8,15
+  Button 'Set brightness to 50, Ctrl Alt 5' focus=True 537,594,69,86
+  Text '50' focus=False 546,601,27,26
+  Text 'Ctrl Alt' focus=False 546,639,39,15
+  Text '5' focus=False 546,655,8,15
+  Button 'Set brightness to 60, Ctrl Alt 6' focus=True 612,594,69,86
+  Text '60' focus=False 621,601,27,26
+  Text 'Ctrl Alt' focus=False 621,639,39,15
+  Text '6' focus=False 621,655,8,15
+  Button 'Set brightness to 70, Ctrl Alt 7' focus=True 688,594,69,86
+  Text '70' focus=False 697,601,27,26
+  Text 'Ctrl Alt' focus=False 697,639,39,15
+  Text '7' focus=False 697,655,8,15
+  Button 'Set brightness to 80, Ctrl Alt 8' focus=True 763,594,69,86
+  Text '80' focus=False 772,601,27,26
+  Text 'Ctrl Alt' focus=False 772,639,39,15
+  Text '8' focus=False 772,655,8,15
+  Button 'Set brightness to 90, Ctrl Alt 9' focus=True 839,594,69,86
+  Text '90' focus=False 848,601,27,26
+  Text 'Ctrl Alt' focus=False 848,639,39,15
+  Text '9' focus=False 848,655,8,15
+  Button 'Set brightness to 100, Ctrl Alt 0' focus=True 914,594,69,86
+  Text '100' focus=False 923,601,40,26
+  Text 'Ctrl Alt' focus=False 923,639,39,15
+  Text '0' focus=False 923,655,8,15
+  Button 'Settings' focus=True 872,486,112,44
+  Text 'Settings' focus=False 872,486,112,44
+window '' 0,0,16,16
+press Settings: no pattern
+--- settings
+window 'LGKeys' 132,350,880,358
+  Image '' focus=False 160,518,22,22
+  Text 'LG TV' focus=False 191,507,43,44
+  Text 'Not responding' focus=False 243,507,103,44
+  Button 'Close to the tray' focus=True 964,350,48,44
+  Text '×' focus=False 964,350,48,44
+  Text '–' focus=False 160,398,150,142
+  Text 'OLED brightness' focus=False 332,472,158,27
+  Text 'LGTV Companion can’t start' focus=False 332,500,201,30
+  Button 'Retry' focus=True 543,501,58,28
+  Text 'Retry' focus=False 543,501,58,28
+  Slider 'OLED brightness' focus=True 160,544,824,44
+  Button 'Set brightness to 0, Ctrl Alt ~' focus=True 160,594,69,86
+  Text '0' focus=False 169,601,14,26
+  Text 'Ctrl Alt' focus=False 169,639,39,15
+  Text '~' focus=False 169,655,9,15
+  Button 'Set brightness to 10, Ctrl Alt 1' focus=True 235,594,69,86
+  Text '10' focus=False 244,601,27,26
+  Text 'Ctrl Alt' focus=False 244,639,39,15
+  Text '1' focus=False 244,655,7,15
+  Button 'Set brightness to 20, Ctrl Alt 2' focus=True 310,594,69,86
+  Text '20' focus=False 319,601,27,26
+  Text 'Ctrl Alt' focus=False 319,639,39,15
+  Text '2' focus=False 319,655,8,15
+  Button 'Set brightness to 30, Ctrl Alt 3' focus=True 386,594,69,86
+  Text '30' focus=False 395,601,27,26
+  Text 'Ctrl Alt' focus=False 395,639,39,15
+  Text '3' focus=False 395,655,8,15
+  Button 'Set brightness to 40, Ctrl Alt 4' focus=True 461,594,69,86
+  Text '40' focus=False 470,601,27,26
+  Text 'Ctrl Alt' focus=False 470,639,39,15
+  Text '4' focus=False 470,655,8,15
+  Button 'Set brightness to 50, Ctrl Alt 5' focus=True 537,594,69,86
+  Text '50' focus=False 546,601,27,26
+  Text 'Ctrl Alt' focus=False 546,639,39,15
+  Text '5' focus=False 546,655,8,15
+  Button 'Set brightness to 60, Ctrl Alt 6' focus=True 612,594,69,86
+  Text '60' focus=False 621,601,27,26
+  Text 'Ctrl Alt' focus=False 621,639,39,15
+  Text '6' focus=False 621,655,8,15
+  Button 'Set brightness to 70, Ctrl Alt 7' focus=True 688,594,69,86
+  Text '70' focus=False 697,601,27,26
+  Text 'Ctrl Alt' focus=False 697,639,39,15
+  Text '7' focus=False 697,655,8,15
+  Button 'Set brightness to 80, Ctrl Alt 8' focus=True 763,594,69,86
+  Text '80' focus=False 772,601,27,26
+  Text 'Ctrl Alt' focus=False 772,639,39,15
+  Text '8' focus=False 772,655,8,15
+  Button 'Set brightness to 90, Ctrl Alt 9' focus=True 839,594,69,86
+  Text '90' focus=False 848,601,27,26
+  Text 'Ctrl Alt' focus=False 848,639,39,15
+  Text '9' focus=False 848,655,8,15
+  Button 'Set brightness to 100, Ctrl Alt 0' focus=True 914,594,69,86
+  Text '100' focus=False 923,601,40,26
+  Text 'Ctrl Alt' focus=False 923,639,39,15
+  Text '0' focus=False 923,655,8,15
+  Button 'Settings' focus=True 872,486,112,44
+  Text 'Settings' focus=False 872,486,112,44
+window '' 0,0,16,16
+press Light: not found
+light saved: 
+press Start when I sign in: not found
+run key: 
+press Start when I sign in: not found
+run key: 
+press Settings: no pattern
+alive after Esc: True
+windows after Esc: 1
+hidden again: private 5.6 MB, working set 25.2 MB, cpu 0.09 s
+cpu over 10 s hidden: 0 s
+press Settings: no pattern
+press Exit: not found
+exited: False code 
+
