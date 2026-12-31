@@ -456,7 +456,9 @@ pub fn run() -> Result<(), String> {
                     .then_some(id)
             })
             .collect();
-        let free: Vec<bool> = (0..KEYS.len()).map(|i| keys.contains(&(BASE + i))).collect();
+        let free: Vec<bool> = (0..KEYS.len())
+            .map(|i| keys.contains(&(BASE + i)))
+            .collect();
         ui.set_free(ModelRc::new(VecModel::from(free)));
         ui.set_model("LG TV".into());
         ui.set_last_checked("Not yet".into());
