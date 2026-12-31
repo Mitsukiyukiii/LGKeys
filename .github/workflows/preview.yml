@@ -1,0 +1,63 @@
+# Temporary, for this branch only. Compiles the Slint window, runs it and commits
+# the results to ci-out so they can be looked at. Remove before merging.
+name: Slint preview
+on:
+  push:
+    branches: [claude/project-thread-jylnaz]
+    paths-ignore: ["ci-out/**"]
+permissions:
+  contents: write
+concurrency:
+  group: slint-preview
+  cancel-in-progress: true
+env:
+  RUSTFLAGS: -C target-feature=+crt-static
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: slint-${{ github.run_id }}
+          restore-keys: slint-
+      - name: Compile and test
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          Remove-Item -Recurse -Force ci-out -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory ci-out | Out-Null
+          function Step($name, [string[]] $a) {
+            $t = Get-Date
+            $log = & cargo @a 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+            $keep = $log | Where-Object { $_ -notmatch '^\s*(Compiling|Downloaded|Downloading|Checking|Locking|Adding) ' }
+            @("exit $code, $([int]((Get-Date) - $t).TotalSeconds) s") + @($keep | Select-Object -Last 220) | Set-Content "ci-out/$name.txt"
+          }
+          Step fmt @('fmt', '--all')
+          git diff -- '*.rs' | Set-Content ci-out/fmt.diff
+          Step clippy @('clippy', '--all-targets', '--', '-D', 'warnings')
+          Step test @('test')
+          Step build @('build', '--release')
+          exit 0
+      - name: Run it
+        shell: powershell
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          if (Test-Path .github/preview.ps1) { ./.github/preview.ps1 *>&1 | Out-String -Width 200 | Set-Content ci-out/run.txt }
+      - name: Save results
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f Cargo.lock ci-out '*.rs'
+          git commit -m 'Preview results [skip ci]'
+          git pull --rebase origin $env:GITHUB_REF_NAME
+          git push origin HEAD:$env:GITHUB_REF_NAME

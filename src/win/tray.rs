@@ -1,86 +1,26 @@
 use super::*;
-use std::os::windows::ffi::OsStrExt;
 
-const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: PCWSTR = w!("LGKeys");
-
-fn command() -> Result<Vec<u16>, String> {
-    let exe = env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = vec![b'"' as u16];
-    cmd.extend(exe.as_os_str().encode_wide());
-    cmd.extend(wide("\" --tray"));
-    if cmd.len() > 260 {
-        return Err("Move LGKeys to a shorter path before enabling sign-in.".into());
-    }
-    Ok(cmd)
-}
-
-unsafe fn enabled() -> bool {
-    if package::packaged() {
-        return package::startup_enabled();
-    }
-    let mut buf = [0u16; 260];
-    let mut bytes = std::mem::size_of_val(&buf) as u32;
-    let result = RegGetValueW(
-        HKEY_CURRENT_USER,
-        RUN,
-        NAME,
-        RRF_RT_REG_SZ,
-        null_mut(),
-        buf.as_mut_ptr().cast(),
-        &mut bytes,
-    );
-    result == ERROR_SUCCESS && command().is_ok_and(|cmd| buf.starts_with(&cmd))
-}
-
-unsafe fn toggle() -> Result<(), String> {
-    if package::packaged() {
-        return package::toggle_startup();
-    }
-    let code = if enabled() {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME)
+// Match the taskbar: a light mark on a dark one, and the reverse.
+pub(super) unsafe fn icon() -> HICON {
+    let size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()).max(16);
+    let colors = if settings::light_taskbar() {
+        logo::DARK
     } else {
-        let cmd = command()?;
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            RUN,
-            NAME,
-            REG_SZ,
-            cmd.as_ptr().cast(),
-            (cmd.len() * 2) as u32,
-        )
+        logo::LIGHT
     };
-    if code == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(format!(
-            "Could not change sign-in settings (Windows error {code})."
-        ))
+    let mut pixels = logo::draw(size as u32, colors);
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2); // Windows wants blue first.
     }
-}
-
-// A small sun on a transparent background, generated once at startup.
-pub(super) unsafe fn sun() -> HICON {
-    let mut bgra = [0u32; 32 * 32];
-    let mut mask = [255u8; 128];
-    for (i, pixel) in bgra.iter_mut().enumerate() {
-        let x = (i % 32) as f32 - 15.5;
-        let y = (i / 32) as f32 - 15.5;
-        let radius = x.hypot(y);
-        let ray = (x * y).abs().min((x * x - y * y).abs() * 0.5);
-        if radius < 8.4 || ((10.6..15.6).contains(&radius) && ray < 1.7 * radius) {
-            *pixel = 0xffffc34d;
-            mask[i / 8] &= !(128 >> (i % 8));
-        }
-    }
+    let mask = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
     CreateIcon(
         GetModuleHandleW(null()),
-        32,
-        32,
+        size,
+        size,
         1,
         32,
         mask.as_ptr(),
-        bgra.as_ptr().cast(),
+        pixels.as_ptr(),
     )
 }
 
@@ -92,18 +32,15 @@ impl App {
             uID: 1,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: TRAY,
-            hIcon: self.icon,
+            hIcon: self.icon.get(),
             ..zeroed()
         };
         let tip = {
             let p = self.panel.borrow();
             match (p.status, p.confirmed) {
-                (Status::Failed(_), _) => "LGKeys - Readback failed. Open to retry.".to_string(),
-                (Status::Mismatch, Some(v)) => {
-                    format!("LGKeys - TV reports {v}. Check picture settings.")
-                }
-                (Status::Ready, Some(v)) => format!("LGKeys - OLED brightness {v} / 100"),
-                _ => "LGKeys - OLED brightness".to_string(),
+                (Status::Failed(_), _) => "LGKeys: TV not responding".to_string(),
+                (_, Some(v)) => format!("LGKeys: OLED brightness {v}"),
+                _ => "LGKeys".to_string(),
             }
         };
         for (dst, c) in info.szTip.iter_mut().zip(tip.encode_utf16()) {
@@ -112,30 +49,22 @@ impl App {
         Shell_NotifyIconW(action, &info) != 0
     }
 
-    pub(super) unsafe fn menu(&self, from_button: bool) {
+    pub(super) unsafe fn menu(&self) {
         let m = CreatePopupMenu();
         if m.is_null() {
             return;
         }
         let mut pt: POINT = zeroed();
-        if from_button {
-            let mut r: RECT = zeroed();
-            GetWindowRect(GetDlgItem(self.hwnd, OPTIONS as i32), &mut r);
-            pt.x = r.right;
-            pt.y = r.top;
+        GetCursorPos(&mut pt);
+        let check = if settings::at_sign_in() {
+            MF_CHECKED
         } else {
-            GetCursorPos(&mut pt);
-            AppendMenuW(m, MF_STRING, 1, w!("Open LGKeys"));
-        }
-        if self.panel.borrow().status.retry() {
-            AppendMenuW(m, MF_STRING, 6, w!("Read current brightness"));
-        }
-        let check = if enabled() { MF_CHECKED } else { MF_UNCHECKED };
-        AppendMenuW(m, MF_STRING | check, 2, w!("Start at sign-in"));
-        AppendMenuW(m, MF_STRING, 3, w!("Keyboard shortcuts"));
-        AppendMenuW(m, MF_STRING, 5, w!("Profile next drag"));
+            MF_UNCHECKED
+        };
+        AppendMenuW(m, MF_STRING, 1, w!("Open LGKeys"));
+        AppendMenuW(m, MF_STRING | check, 2, w!("Start when I sign in"));
         AppendMenuW(m, MF_SEPARATOR, 0, null());
-        AppendMenuW(m, MF_STRING, 4, w!("Exit LGKeys"));
+        AppendMenuW(m, MF_STRING, 3, w!("Exit LGKeys"));
         SetForegroundWindow(self.hwnd);
         let action = TrackPopupMenu(
             m,
@@ -150,46 +79,8 @@ impl App {
         DestroyMenu(m);
         match action {
             1 => self.open(),
-            2 => {
-                if let Err(e) = toggle() {
-                    error(&e);
-                }
-            }
+            2 => self.toggle_sign_in(),
             3 => {
-                let mut msg = String::from(concat!(
-                    "Hold Ctrl + Alt and tap a top-row key.\n\n",
-                    "Grave / tilde (left of 1) sets the minimum.\n",
-                    "1 through 9 set 10 through 90.\n",
-                    "0 sets the maximum.\n\n",
-                    "Close the panel to keep hotkeys active.\n",
-                    "Choose Exit LGKeys to release them.\n"
-                ));
-                for i in 0..KEYS.len() {
-                    if !self.keys.contains(&(BASE + i)) {
-                        let key = if i == 0 {
-                            "grave".to_owned()
-                        } else {
-                            (i % 10).to_string()
-                        };
-                        msg.push_str(&format!("\nUnavailable: Ctrl+Alt+{key}"));
-                    }
-                }
-                MessageBoxW(
-                    self.hwnd,
-                    wide(&msg).as_ptr(),
-                    w!("LGKeys shortcuts"),
-                    MB_OK,
-                );
-            }
-            6 => self.refresh(),
-            5 => {
-                if IsWindowVisible(self.hwnd) == 0 {
-                    self.open();
-                }
-                MessageBoxW(self.hwnd,w!("After closing this message, drag the title bar continuously for 3–5 seconds. Release to see timings. Nothing is saved or sent."),w!("LGKeys drag profile"), MB_OK);
-                self.profile.borrow_mut().armed = true;
-            }
-            4 => {
                 DestroyWindow(self.hwnd);
             }
             _ => {}

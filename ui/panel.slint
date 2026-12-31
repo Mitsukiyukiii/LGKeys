@@ -1,0 +1,757 @@
+// The brightness window: a simple view, plus Settings underneath.
+import "./fonts/Archivo-Regular.ttf";
+import "./fonts/Archivo-SemiBold.ttf";
+import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
+
+export global Look {
+    in property <bool> light;
+    out property <color> bg: light ? #fafafa : #0e0f10;
+    out property <color> ink: light ? #141516 : #f1f1ef;
+    out property <color> mute: light ? #565a5e : #a5a8ac;
+    out property <color> line: light ? #d9dbdd : #2d3033;
+    out property <color> control: #7b8085;
+    out property <color> soft: light ? #ebeced : #1d1f21;
+    out property <color> bad: light ? #a83410 : #ffa283;
+}
+
+component Label inherits Text {
+    color: Look.ink;
+    font-size: 16px;
+    vertical-alignment: center;
+}
+
+// Mouse, keyboard and focus ring for everything that can be pressed.
+component Press {
+    in property <bool> enabled: true;
+    in property <length> radius: 3px;
+    out property <bool> hover: area.has-hover;
+    property <bool> ring;
+    callback clicked();
+    forward-focus: keys;
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            root.ring = reason == FocusReason.tab-navigation;
+        }
+        focus-lost(reason) => {
+            root.ring = false;
+        }
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    @children
+
+    if root.ring: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-width: 2px;
+        border-color: Look.ink;
+        border-radius: root.radius + 3px;
+    }
+}
+
+// Every action button has the same width.
+component Action inherits Press {
+    in property <string> text;
+    in property <bool> outlined;
+    in property <bool> open;
+    in property <length> font-size: 15px;
+    width: 112px;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        border-width: root.outlined ? 1px : 0px;
+        border-color: root.open ? Look.ink : Look.control;
+        background: root.open ? Look.ink : root.hover && root.enabled ? Look.line : Look.soft;
+    }
+
+    Label {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: 600;
+        horizontal-alignment: center;
+        color: root.open ? Look.bg : root.enabled ? Look.ink : Look.mute;
+    }
+}
+
+component Shade inherits Press {
+    in property <int> level;
+    in property <string> key;
+    in property <bool> free: true;
+    in property <bool> current;
+    property <int> gray: round(12 + root.level * 2.38);
+    property <color> on-shade: root.gray < 118 ? white : black;
+    accessible-role: button;
+    accessible-label: "Set brightness to " + root.level + (root.free ? ", Ctrl Alt " + root.key : ", shortcut used by another app");
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    if root.current: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-width: 2px;
+        border-color: Look.ink;
+        border-radius: 6px;
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Look.control;
+        background: Colors.rgb(root.gray, root.gray, root.gray);
+    }
+
+    Label {
+        x: 9px;
+        y: 7px;
+        text: root.level;
+        font-size: 23px;
+        font-weight: 600;
+        color: root.on-shade;
+    }
+
+    Label {
+        x: 9px;
+        y: parent.height - 41px;
+        text: root.free ? "Ctrl Alt" : "Shortcut";
+        font-size: 13px;
+        color: root.on-shade;
+    }
+
+    Label {
+        x: 9px;
+        y: parent.height - 25px;
+        text: root.free ? root.key : "in use";
+        font-size: 13px;
+        color: root.on-shade;
+    }
+}
+
+component Dimmer {
+    in property <int> level;
+    in property <bool> known;
+    callback preview(int);
+    callback commit(int);
+    callback nudge(int);
+    // Line the ends up with the middle of the first and last shade.
+    property <length> start: (root.width - 60px) / 22;
+    property <length> span: root.width - 2 * root.start;
+    property <length> thumb: root.start + root.span * (root.known ? root.level : 0) / 100;
+    property <bool> ring;
+    forward-focus: keys;
+    accessible-role: slider;
+    accessible-label: "OLED brightness";
+    accessible-value: root.known ? "" + root.level : "";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 1;
+    accessible-action-increment => {
+        root.step(1);
+    }
+    accessible-action-decrement => {
+        root.step(-1);
+    }
+    accessible-action-set-value(value) => {
+        if (value.is-float()) {
+            root.nudge(round(clamp(value.to-float(), 0, 100)));
+        }
+    }
+
+    pure function at(position: length) -> int {
+        return round(clamp((position - root.start) / root.span, 0, 1) * 100);
+    }
+
+    function step(by: int) {
+        root.nudge(clamp(root.level + by, 0, 100));
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            root.ring = reason == FocusReason.tab-navigation;
+        }
+        focus-lost(reason) => {
+            root.ring = false;
+        }
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                root.step(-1);
+            } else if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                root.step(1);
+            } else if (event.text == Key.PageDown) {
+                root.step(-10);
+            } else if (event.text == Key.PageUp) {
+                root.step(10);
+            } else if (event.text == Key.Home) {
+                root.nudge(0);
+            } else if (event.text == Key.End) {
+                root.nudge(100);
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+
+    Rectangle {
+        x: root.start;
+        y: (parent.height - self.height) / 2;
+        width: root.span;
+        height: 4px;
+        border-radius: 2px;
+        background: Look.line;
+    }
+
+    Rectangle {
+        x: root.start;
+        y: (parent.height - self.height) / 2;
+        width: root.thumb - root.start;
+        height: 4px;
+        border-radius: 2px;
+        background: Look.ink;
+    }
+
+    Rectangle {
+        x: root.thumb - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.ring ? 28px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: root.ring ? 2px : 1px;
+        border-color: Look.ink;
+        background: Look.bg;
+
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Look.ink;
+        }
+    }
+
+    area := TouchArea {
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.preview(root.at(self.mouse-x));
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                root.commit(root.at(self.mouse-x));
+            }
+        }
+        moved => {
+            root.preview(root.at(self.mouse-x));
+        }
+    }
+}
+
+component Toggle inherits Press {
+    in property <string> label;
+    in property <bool> on;
+    width: 52px;
+    height: 44px;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        x: parent.width - self.width;
+        width: 44px;
+        height: 24px;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: root.on ? Look.ink : Look.control;
+        background: root.on ? Look.ink : transparent;
+
+        Rectangle {
+            x: root.on ? 22px : 4px;
+            width: 18px;
+            height: 16px;
+            border-radius: 2px;
+            background: root.on ? Look.bg : Look.control;
+        }
+    }
+}
+
+// Short choices share one width too.
+component Choice inherits Press {
+    in property <string> text;
+    in property <bool> on;
+    width: 70px;
+    height: 44px;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        background: root.on ? Look.ink : root.hover ? Look.line : Look.soft;
+    }
+
+    Label {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: 14px;
+        font-weight: root.on ? 600 : 400;
+        horizontal-alignment: center;
+        color: root.on ? Look.bg : Look.ink;
+    }
+}
+
+component Tab inherits Press {
+    in property <string> text;
+    in property <bool> on;
+    width: name.preferred-width;
+    height: 50px;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    name := Label {
+        height: 100%;
+        text: root.text;
+        font-size: 15px;
+        font-weight: root.on ? 600 : 400;
+        color: root.on || root.hover ? Look.ink : Look.mute;
+    }
+
+    if root.on: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Look.ink;
+    }
+}
+
+component Heading inherits Label {
+    height: 33px;
+    font-size: 14px;
+    font-weight: 600;
+    color: Look.mute;
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> value;
+    height: 46px;
+
+    HorizontalLayout {
+        spacing: 14px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            Label {
+                text: root.label;
+            }
+
+            if root.hint != "": Label {
+                text: root.hint;
+                font-size: 14px;
+                color: Look.mute;
+            }
+        }
+
+        if root.value != "": Label {
+            text: root.value;
+            font-weight: 600;
+        }
+
+        @children
+    }
+}
+
+export component PanelWindow inherits Window {
+    in property <image> logo;
+    in property <string> model;
+    in property <string> connection;
+    in property <string> status;
+    in property <bool> failed;
+    in property <bool> busy;
+    in property <int> level;
+    in property <bool> known;
+    in property <[bool]> free;
+    in property <bool> at-sign-in;
+    in property <string> last-checked;
+    in property <string> version;
+    in-out property <bool> settings;
+    in-out property <int> tab;
+
+    callback preview(int);
+    callback nudge(int);
+    callback apply(int);
+    callback retry();
+    callback check();
+    callback resized(bool);
+    callback toggle-sign-in();
+    callback choose-light(bool);
+    callback close-panel();
+    callback exit();
+
+    title: "LGKeys";
+    no-frame: true;
+    width: 880px;
+    height: root.settings ? 650px : 358px;
+    background: Look.bg;
+    default-font-family: "Archivo";
+    default-font-size: 16px;
+    forward-focus: dimmer;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close-panel();
+                return accept;
+            }
+            return reject;
+        }
+
+        WindowMoveArea {
+            height: 44px;
+
+            Image {
+                x: 28px;
+                y: 11px;
+                width: 22px;
+                height: 22px;
+                source: root.logo;
+            }
+
+            title := Label {
+                x: 59px;
+                height: 100%;
+                text: root.model;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            Label {
+                x: title.x + title.width + 9px;
+                height: 100%;
+                text: root.connection;
+                font-size: 15px;
+                color: root.failed ? Look.bad : Look.mute;
+            }
+        }
+
+        close := Press {
+            x: parent.width - self.width;
+            y: 0;
+            width: 48px;
+            height: 44px;
+            accessible-role: button;
+            accessible-label: "Close to the tray";
+            accessible-action-default => {
+                self.clicked();
+            }
+            clicked => {
+                root.close-panel();
+            }
+
+            Rectangle {
+                background: close.hover ? Look.soft : transparent;
+            }
+
+            Label {
+                width: 100%;
+                height: 100%;
+                text: "×";
+                font-size: 24px;
+                horizontal-alignment: center;
+            }
+        }
+
+        number := Text {
+            x: 28px;
+            y: 48px;
+            width: max(150px, self.preferred-width);
+            height: 142px;
+            text: root.known ? "" + root.level : "–";
+            font-family: "Archivo SemiCondensed";
+            font-size: 144px;
+            font-weight: 600;
+            letter-spacing: -5px;
+            vertical-alignment: center;
+            color: root.failed ? Look.mute : Look.ink;
+        }
+
+        Label {
+            x: number.x + number.width + 22px;
+            y: 122px;
+            height: 27px;
+            text: "OLED brightness";
+            font-size: 20px;
+            font-weight: 600;
+        }
+
+        say := Label {
+            x: number.x + number.width + 22px;
+            y: 150px;
+            height: 30px;
+            text: root.status;
+            color: root.failed ? Look.bad : Look.mute;
+            accessible-role: text;
+            accessible-label: root.status;
+            accessible-live-region: polite;
+        }
+
+        if root.failed: Action {
+            x: say.x + say.width + 10px;
+            y: 151px;
+            width: 58px;
+            height: 28px;
+            text: "Retry";
+            font-size: 14px;
+            outlined: true;
+            clicked => {
+                root.retry();
+            }
+        }
+
+        dimmer := Dimmer {
+            x: 28px;
+            y: 194px;
+            width: 824px;
+            height: 44px;
+            level: root.level;
+            known: root.known;
+            preview(level) => {
+                root.preview(level);
+            }
+            nudge(level) => {
+                root.nudge(level);
+            }
+            commit(level) => {
+                root.apply(level);
+            }
+        }
+
+        for i in 11: Shade {
+            property <length> column: (824px - 60px) / 11;
+            x: 28px + i * (self.column + 6px);
+            y: 244px;
+            width: self.column;
+            height: 86px;
+            level: i * 10;
+            key: i == 0 ? "~" : "" + mod(i, 10);
+            free: root.free[i];
+            current: root.known && root.level == i * 10;
+            clicked => {
+                root.apply(i * 10);
+            }
+        }
+
+        // Tab order: brightness first, then Settings.
+        Action {
+            x: parent.width - 28px - self.width;
+            y: 136px;
+            text: "Settings";
+            outlined: true;
+            open: root.settings;
+            accessible-expandable: true;
+            accessible-expanded: root.settings;
+            clicked => {
+                root.settings = !root.settings;
+                root.resized(root.settings);
+            }
+        }
+
+        if root.settings: Rectangle {
+            y: 358px;
+            height: 292px;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Look.line;
+            }
+
+            HorizontalLayout {
+                x: 28px;
+                y: 1px;
+                width: self.preferred-width;
+                height: 50px;
+                spacing: 24px;
+
+                for name[i] in ["App", "TV connection"]: Tab {
+                    text: name;
+                    on: root.tab == i;
+                    clicked => {
+                        root.tab = i;
+                    }
+                }
+            }
+
+            if root.tab == 0: VerticalLayout {
+                x: 28px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "App";
+                }
+
+                Row {
+                    label: "Start when I sign in";
+
+                    Toggle {
+                        label: "Start when I sign in";
+                        on: root.at-sign-in;
+                        clicked => {
+                            root.toggle-sign-in();
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Appearance";
+
+                    HorizontalLayout {
+                        Choice {
+                            text: "Dark";
+                            on: !Look.light;
+                            clicked => {
+                                root.choose-light(false);
+                            }
+                        }
+
+                        Choice {
+                            text: "Light";
+                            on: Look.light;
+                            clicked => {
+                                root.choose-light(true);
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Exit LGKeys";
+                    hint: "Hotkeys stop. Closing keeps them on.";
+
+                    Action {
+                        text: "Exit";
+                        clicked => {
+                            root.exit();
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 0: VerticalLayout {
+                x: 462px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "About";
+                }
+
+                Row {
+                    label: "Version";
+                    value: root.version;
+                }
+
+                Row {
+                    label: "Based on";
+                    hint: "By Jörgen Persson";
+                    value: "LGTV Companion";
+                }
+
+                Row {
+                    label: "Built with";
+                    value: "Slint";
+                }
+
+                Row {
+                    label: "License";
+                    value: "MIT";
+                }
+            }
+
+            if root.tab == 1: VerticalLayout {
+                x: 28px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "Connected TV";
+                }
+
+                Row {
+                    label: "Model";
+                    value: root.model;
+                }
+
+                Row {
+                    label: "Paired through";
+                    value: "LGTV Companion";
+                }
+
+                Row {
+                    label: "Last checked";
+                    hint: root.last-checked;
+
+                    Action {
+                        text: "Check now";
+                        enabled: !root.busy;
+                        clicked => {
+                            root.check();
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            border-width: 1px;
+            border-color: Look.light ? #8b9094 : black;
+        }
+    }
+}

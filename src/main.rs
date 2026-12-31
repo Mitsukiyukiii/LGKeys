@@ -9,7 +9,6 @@ use std::{
 };
 
 const DEVICE: &str = "Device1";
-const PRESETS: [u8; 5] = [0, 25, 50, 75, 100];
 // US top row, left to right. VK_OEM_3 = grave/tilde, 0x30..39 = regular digits.
 const KEYS: &[u32; 11] = &[
     0xc0, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30,
@@ -158,8 +157,6 @@ struct Panel {
     requested: Option<u8>,
     confirmed: Option<u8>,
     status: Status,
-    started: Instant,
-    elapsed: Duration,
 }
 impl Panel {
     fn new() -> Self {
@@ -168,8 +165,6 @@ impl Panel {
             requested: None,
             confirmed: None,
             status: Status::Reading,
-            started: Instant::now(),
-            elapsed: Duration::ZERO,
         }
     }
     fn level(&self) -> Option<u8> {
@@ -188,15 +183,12 @@ impl Panel {
         } else {
             Status::Reading
         };
-        let req = Request::new(self.revision, target);
-        self.started = req.at;
-        req
+        Request::new(self.revision, target)
     }
     fn finish(&mut self, revision: usize, result: Result<u8, Failure>) -> bool {
         if revision != self.revision {
             return false;
         }
-        self.elapsed = self.started.elapsed();
         match result {
             Ok(actual) => {
                 self.confirmed = Some(actual);
@@ -210,6 +202,27 @@ impl Panel {
             Err(e) => self.status = Status::Failed(e),
         }
         true
+    }
+    // The short state beside the TV name.
+    fn connection(&self) -> &'static str {
+        match (self.status, self.confirmed) {
+            (Status::Failed(_), _) => "Not responding",
+            (_, None) => "Connecting…",
+            _ => "Connected",
+        }
+    }
+    // The line under the brightness heading.
+    fn say(&self) -> String {
+        match (self.status, self.confirmed) {
+            (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
+            (Status::Failed(_), _) => "TV not responding".into(),
+            (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
+            (Status::Mismatch, None) => "TV kept another value".into(),
+            (Status::Reading, _) => "Checking the TV…".into(),
+            (Status::Preview, _) => "Let go to set".into(),
+            (Status::Applying | Status::Verifying, _) => "Setting…".into(),
+            (Status::Ready, _) => "Set on the TV".into(),
+        }
     }
 }
 
@@ -308,7 +321,6 @@ mod companion;
 mod direct;
 #[cfg(windows)]
 mod lan;
-mod profile;
 mod recovery;
 mod webos;
 #[cfg(windows)]

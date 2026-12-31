@@ -88,7 +88,7 @@ fi
     };
     assert_eq!(run(vec![Request::new(0, None)]), (0, Ok(10)));
     assert!(!dir.join("writes").exists());
-    for v in (0..KEYS.len()).map(value).chain(PRESETS).chain([37, 1, 99]) {
+    for v in (0..KEYS.len()).map(value).chain([25, 75]).chain([37, 1, 99]) {
         assert_eq!(run(vec![Request::new(1, Some(v))]), (1, Ok(v)));
     }
     assert_eq!(
@@ -225,4 +225,23 @@ fn worker_coalesces_writes_and_waits_for_an_actual_match() {
     assert_eq!(run(vec![Ok(30), Ok(60)]), Ok(60));
     assert_eq!(run(vec![Ok(30), Ok(40), Ok(50)]), Ok(50));
     assert_eq!(run(vec![Err(Failure::Timeout)]), Err(Failure::Timeout));
+}
+
+#[test]
+fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
+    let mut p = Panel::new();
+    assert_eq!((p.connection(), p.say()), ("Connecting…", "Checking the TV…".into()));
+    let r = p.request(None);
+    p.finish(r.revision, Ok(40));
+    assert_eq!((p.connection(), p.say()), ("Connected", "Set on the TV".into()));
+    assert!(!p.status.retry());
+    let r = p.request(Some(60));
+    assert_eq!(p.say(), "Setting…");
+    p.finish(r.revision, Ok(40));
+    assert_eq!(p.say(), "TV stayed at 40");
+    assert!(p.status.retry());
+    let r = p.request(None);
+    p.finish(r.revision, Err(Failure::Timeout));
+    assert_eq!((p.connection(), p.say()), ("Not responding", "TV not responding".into()));
+    assert!(p.status.retry());
 }
