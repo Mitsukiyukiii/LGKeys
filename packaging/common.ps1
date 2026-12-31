@@ -10,26 +10,27 @@ function Write-Logo([int] $Size, [string] $Path) {
     $g.ScaleTransform($Size / 32, $Size / 32)
     $color = { param($hex) [Drawing.ColorTranslator]::FromHtml($hex) }
     $block = {
-        param($hex, $x, $y, $w, $h, $r)
+        param($hex, [single]$x, [single]$y, [single]$w, [single]$h, [single]$r)
         $brush = New-Object Drawing.SolidBrush (& $color $hex)
         if ($r) {
             $shape = New-Object Drawing.Drawing2D.GraphicsPath
-            $d = 2 * $r
+            [single]$d = 2 * $r
             $shape.AddArc($x, $y, $d, $d, 180, 90)
-            $shape.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
-            $shape.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
-            $shape.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+            $shape.AddArc([single]($x + $w - $d), $y, $d, $d, 270, 90)
+            $shape.AddArc([single]($x + $w - $d), [single]($y + $h - $d), $d, $d, 0, 90)
+            $shape.AddArc($x, [single]($y + $h - $d), $d, $d, 90, 90)
             $shape.CloseFigure()
             $g.FillPath($brush, $shape)
         } else { $g.FillRectangle($brush, $x, $y, $w, $h) }
     }
     # A wave on the left and its mirror image. $x is the center of the left circle.
     $waves = {
-        param($hex, $x, $y, $r, $half)
+        param($hex, [single]$x, [single]$y, [single]$r, [single]$half)
         $pen = New-Object Drawing.Pen (& $color $hex), 2.6
         $pen.StartCap = $pen.EndCap = 'Round'
-        $g.DrawArc($pen, $x - $r, $y - $r, 2 * $r, 2 * $r, 180 - $half, 2 * $half)
-        $g.DrawArc($pen, 32 - $x - $r, $y - $r, 2 * $r, 2 * $r, -$half, 2 * $half)
+        [single]$d = 2 * $r
+        $g.DrawArc($pen, [single]($x - $r), [single]($y - $r), $d, $d, [single](180 - $half), [single](2 * $half))
+        $g.DrawArc($pen, [single](32 - $x - $r), [single]($y - $r), $d, $d, [single](-$half), [single](2 * $half))
     }
     & $block '#0e0f10' 0 0 32 32 5
     $g.TranslateTransform(2.5, 2.5)
@@ -91,7 +92,9 @@ function Copy-Licenses([string] $Destination) {
         if ($line -notmatch '^(\S+) v([^\s|]+)[^|]*\|([^|]*)\|(.*)$') { throw "Unexpected line: $line" }
         $name, $version, $license, $home_ = $Matches[1..4]
         if ($name -eq 'LGKeys') { continue }
-        $files = @(Get-ChildItem "$cargo\registry\src\*\$name-$version" -Recurse -File -Depth 1 |
+        $folder = Get-Item "$cargo\registry\src\*\$name-$version" | Select-Object -First 1
+        if (-not $folder) { throw "No source found for $name $version" }
+        $files = @(Get-ChildItem -LiteralPath $folder.FullName -Recurse -File -Depth 1 |
             Where-Object Name -Match '^(licen[sc]e|copying|notice|copyright)')
         $text = ($files | Sort-Object FullName | ForEach-Object { [IO.File]::ReadAllText($_.FullName).Trim() }) -join "`r`n`r`n"
         if (-not $text) { $text = "License: $license. This crate ships no license file. Source: $home_" }
