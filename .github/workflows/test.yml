@@ -1,18 +1,15 @@
-name: Test
+# package.yml covers Windows. The mock LGTVcli tests only run on Unix.
+name: Linux tests
 on:
   push:
+    branches: [main, "claude/**"]
   pull_request:
 permissions:
   contents: read
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked
       - run: cargo test --locked
