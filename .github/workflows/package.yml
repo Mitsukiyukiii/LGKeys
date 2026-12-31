@@ -63,6 +63,16 @@ jobs:
               exit 1
             }
           }
+      - name: Build installer and portable zip
+        shell: powershell
+        run: |
+          try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe }
+          catch { Write-Host "::error title=Build installer::$_"; exit 1 }
+      - name: Test installer
+        shell: powershell
+        run: |
+          try { ./packaging/test-installer.ps1 -Dist dist }
+          catch { Write-Host "::error title=Test installer::$_"; exit 1 }
       - name: Build MSIX
         shell: powershell
         env:
@@ -92,4 +102,11 @@ jobs:
           path: |
             dist/*.msix
             dist/*.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LGKeys-installer-and-portable
+          path: |
+            dist/*-setup-x64.exe
+            dist/*-portable-x64.zip
           if-no-files-found: error
