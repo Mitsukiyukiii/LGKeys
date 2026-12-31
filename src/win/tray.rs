@@ -9,7 +9,7 @@ pub(super) unsafe fn icon() -> HICON {
         logo::LIGHT
     };
     let mut pixels = logo::draw(size as u32, colors);
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2); // Windows wants blue first.
     }
     let mask = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];

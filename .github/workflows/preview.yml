@@ -51,6 +51,15 @@ jobs:
         continue-on-error: true
         run: |
           if (Test-Path .github/preview.ps1) { ./.github/preview.ps1 *>&1 | Out-String -Width 200 | Set-Content ci-out/run.txt }
+      - name: Package
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $log = try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist *>&1; ./packaging/build-msix.ps1 -Exe target/release/LGKeys.exe -Version 1.0.1.0 -IdentityName LGKeys.Test -Publisher CN=LGKeys-Test -PublisherDisplayName Test -DisplayName "LGKeys Test" *>&1; ./packaging/smoke-test.ps1 -Msix (Get-Item dist/*.msix).FullName *>&1; "all packaging steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace }
+          $log | Out-String -Width 200 | Set-Content ci-out/package.txt
+          Get-ChildItem dist -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1MB, 2)) MB" } | Add-Content ci-out/package.txt
+          Copy-Item dist/*.png ci-out
+          Copy-Item "dist/installer-stage/Licenses/Rust crates.txt" ci-out/crates.txt
       - name: Save results
         if: always()
         shell: pwsh

@@ -87,13 +87,13 @@ pub fn error(s: &str) {
     }
 }
 
+fn picture(size: u32, pixels: &[u8]) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels, size, size))
+}
+
 fn mark(size: u32, light: bool) -> Image {
     let colors = if light { logo::DARK } else { logo::LIGHT };
-    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
-        &logo::draw(size, colors),
-        size,
-        size,
-    ))
+    picture(size, &logo::draw(size, colors))
 }
 
 unsafe fn clock() -> String {
@@ -122,8 +122,8 @@ impl App {
     fn sync(&self) {
         let p = self.panel.borrow();
         let ui = &self.ui;
-        ui.set_known(p.level().is_some());
-        ui.set_level(p.level().unwrap_or(0).into());
+        ui.set_known(p.shown().is_some());
+        ui.set_level(p.shown().unwrap_or(0).into());
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
@@ -460,6 +460,7 @@ pub fn run() -> Result<(), String> {
             .map(|i| keys.contains(&(BASE + i)))
             .collect();
         ui.set_free(ModelRc::new(VecModel::from(free)));
+        ui.set_app_icon(picture(64, &logo::tile(64)));
         ui.set_model("LG TV".into());
         ui.set_last_checked("Not yet".into());
         ui.set_version(env!("CARGO_PKG_VERSION").into());

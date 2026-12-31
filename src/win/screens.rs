@@ -48,7 +48,7 @@ fn draw_all() {
     ui.show().unwrap();
     let scale = 1.5;
     window
-        .try_dispatch_event(WindowEvent::ScaleFactorChanged {
+        .dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         })
         .unwrap();
@@ -70,7 +70,7 @@ fn draw_all() {
             p.finish(next.revision, Err(Failure::Timeout));
         }
         ui.set_known(true);
-        ui.set_level(p.level().or(p.confirmed).unwrap().into());
+        ui.set_level(p.shown().unwrap().into());
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());

@@ -170,6 +170,14 @@ impl Panel {
     fn level(&self) -> Option<u8> {
         self.requested.or(self.confirmed)
     }
+    // After a problem, show what the TV last reported instead of the request.
+    fn shown(&self) -> Option<u8> {
+        if self.status.retry() {
+            self.confirmed
+        } else {
+            self.level()
+        }
+    }
     fn preview(&mut self, v: u8) {
         self.revision = self.revision.wrapping_add(1);
         self.requested = Some(v);

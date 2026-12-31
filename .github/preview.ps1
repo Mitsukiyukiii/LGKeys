@@ -54,7 +54,7 @@ function Press($name) {
             return "press ${name}: ok"
         }
     }
-    "press ${name}: no pattern"
+    "press ${name}: no pattern. type $($e.Current.ControlType.ProgrammaticName), patterns: $(($e.GetSupportedPatterns() | ForEach-Object ProgrammaticName) -join ', ')"
 }
 Tree 'simple'
 Press 'Settings'; Shot 'real-settings'; Tree 'settings'
@@ -66,8 +66,10 @@ Press 'Start when I sign in'; "run key: $(& $run)"
 Press 'Settings'; Shot 'real-closed-settings'
 [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}'); Start-Sleep -Milliseconds 60; Shot 'real-arrow'
 [Windows.Forms.SendKeys]::SendWait('{TAB}{TAB}'); Start-Sleep 1; Shot 'real-tab'
+[Windows.Forms.SendKeys]::SendWait('{TAB 10} '); Start-Sleep 1; Shot 'real-key-settings'
+[Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1; Shot 'real-key-closed'
 [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
-"alive after Esc: $(-not $p.HasExited)"; "windows after Esc: $($root.FindAll('Children', $byPid).Count)"
+"alive after Esc: $(-not $p.HasExited)"; "windows after Esc: $(($root.FindAll('Children', $byPid) | ForEach-Object { $_.Current.ClassName }) -join ', ')"
 Memory 'hidden again'
 $before = $p.TotalProcessorTime.TotalSeconds; Start-Sleep 10; $p.Refresh()
 "cpu over 10 s hidden: $([math]::Round($p.TotalProcessorTime.TotalSeconds - $before, 3)) s"

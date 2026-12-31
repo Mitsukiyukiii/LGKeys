@@ -249,6 +249,7 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     assert_eq!(p.say(), "Setting…");
     p.finish(r.revision, Ok(40));
     assert_eq!(p.say(), "TV stayed at 40");
+    assert_eq!((p.shown(), p.level()), (Some(40), Some(60)));
     assert!(p.status.retry());
     let r = p.request(None);
     p.finish(r.revision, Err(Failure::Timeout));

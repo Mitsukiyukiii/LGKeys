@@ -27,6 +27,33 @@ fn wave(x: f32, y: f32) -> f32 {
     line - 1.3
 }
 
+/// The mark on a dark rounded square, for the taskbar.
+pub(super) fn tile(size: u32) -> Vec<u8> {
+    let inner = size * 27 / 32 / 2 * 2;
+    let edge = (size - inner) / 2;
+    let scale = size as f32 / 32.;
+    let mark = draw(inner, LIGHT);
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+    for row in 0..size {
+        for column in 0..size {
+            let x = (column as f32 + 0.5) / scale;
+            let y = (row as f32 + 0.5) / scale;
+            let alpha = (0.5 - block(x, y, [0., 0., 32., 32.], 5.) * scale).clamp(0., 1.);
+            let (mut color, inside) = ([14, 15, 16], edge..edge + inner);
+            if inside.contains(&row) && inside.contains(&column) {
+                let at = (((row - edge) * inner + column - edge) * 4) as usize;
+                let cover = u32::from(mark[at + 3]);
+                for (base, &top) in color.iter_mut().zip(&mark[at..at + 3]) {
+                    *base = ((u32::from(*base) * (255 - cover) + u32::from(top) * cover) / 255) as u8;
+                }
+            }
+            pixels.extend(color);
+            pixels.push((alpha * 255.).round() as u8);
+        }
+    }
+    pixels
+}
+
 /// Straight (not premultiplied) RGBA pixels, row by row.
 pub(super) fn draw(size: u32, [tv, waves]: [Rgb; 2]) -> Vec<u8> {
     let scale = size as f32 / 32.;
