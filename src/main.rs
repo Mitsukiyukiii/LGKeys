@@ -9,7 +9,6 @@ use std::{
 };
 
 const DEVICE: &str = "Device1";
-const PRESETS: [u8; 5] = [0, 25, 50, 75, 100];
 // US top row, left to right. VK_OEM_3 = grave/tilde, 0x30..39 = regular digits.
 const KEYS: &[u32; 11] = &[
     0xc0, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30,
@@ -115,14 +114,36 @@ fn parse_model(raw: &str) -> Option<String> {
     .then(|| name.to_string())
 }
 
+// OLED55G5WUA.DUSQDJR is the G5 to everyone but LG.
+fn short_model(name: &str) -> &str {
+    let Some(rest) = name.strip_prefix("OLED") else {
+        return name;
+    };
+    let series = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    match series.as_bytes() {
+        [letter, digit, ..] if letter.is_ascii_uppercase() && digit.is_ascii_digit() => {
+            &series[..2]
+        }
+        _ => name,
+    }
+}
+
 fn read(exe: &Path, deadline: Instant) -> Result<u8, Failure> {
     parse_level(&run_cli(exe, Action::Read, deadline)?).ok_or(Failure::Readback)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Link {
+    Keep,
+    Renew,
+    Drop,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Request {
     revision: usize,
     target: Option<u8>,
+    link: Link,
     at: Instant,
 }
 impl Request {
@@ -130,6 +151,7 @@ impl Request {
         Self {
             revision,
             target,
+            link: Link::Keep,
             at: Instant::now(),
         }
     }
@@ -143,11 +165,9 @@ enum Status {
     Ready,
     Mismatch,
     Failed(Failure),
+    Disconnected,
 }
 impl Status {
-    fn busy(self) -> bool {
-        matches!(self, Self::Reading | Self::Applying | Self::Verifying)
-    }
     fn retry(self) -> bool {
         matches!(self, Self::Failed(_) | Self::Mismatch)
     }
@@ -158,8 +178,6 @@ struct Panel {
     requested: Option<u8>,
     confirmed: Option<u8>,
     status: Status,
-    started: Instant,
-    elapsed: Duration,
 }
 impl Panel {
     fn new() -> Self {
@@ -168,12 +186,18 @@ impl Panel {
             requested: None,
             confirmed: None,
             status: Status::Reading,
-            started: Instant::now(),
-            elapsed: Duration::ZERO,
         }
     }
     fn level(&self) -> Option<u8> {
         self.requested.or(self.confirmed)
+    }
+    // After a problem, show what the TV last reported instead of the request.
+    fn shown(&self) -> Option<u8> {
+        match self.status {
+            Status::Disconnected => None,
+            s if s.retry() => self.confirmed,
+            _ => self.level(),
+        }
     }
     fn preview(&mut self, v: u8) {
         self.revision = self.revision.wrapping_add(1);
@@ -188,15 +212,24 @@ impl Panel {
         } else {
             Status::Reading
         };
-        let req = Request::new(self.revision, target);
-        self.started = req.at;
-        req
+        Request::new(self.revision, target)
+    }
+    fn disconnect(&mut self) -> Request {
+        let mut r = self.request(None);
+        r.link = Link::Drop;
+        self.status = Status::Disconnected;
+        r
+    }
+    fn reconnect(&mut self) -> Request {
+        let mut r = self.request(None);
+        r.link = Link::Renew;
+        self.confirmed = None;
+        r
     }
     fn finish(&mut self, revision: usize, result: Result<u8, Failure>) -> bool {
         if revision != self.revision {
             return false;
         }
-        self.elapsed = self.started.elapsed();
         match result {
             Ok(actual) => {
                 self.confirmed = Some(actual);
@@ -210,6 +243,25 @@ impl Panel {
             Err(e) => self.status = Status::Failed(e),
         }
         true
+    }
+    // The short state beside the TV name.
+    fn connection(&self) -> &'static str {
+        match (self.status, self.confirmed) {
+            (Status::Failed(_), _) => "Not responding",
+            (Status::Disconnected, _) => "Disconnected",
+            (_, None) => "Connecting…",
+            _ => "Connected",
+        }
+    }
+    // What went wrong, shown in place of the heading. Empty when all is well.
+    fn say(&self) -> String {
+        match (self.status, self.confirmed) {
+            (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
+            (Status::Failed(_), _) => "TV not responding".into(),
+            (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
+            (Status::Mismatch, None) => "TV kept another value".into(),
+            _ => String::new(),
+        }
     }
 }
 
@@ -234,9 +286,14 @@ fn coalesce(mut r: Request, queue: &Receiver<Request>) -> Request {
         else {
             return r;
         };
-        r = Request {
-            target: newer.target.or(r.target),
-            ..newer
+        r = if newer.link == Link::Keep {
+            Request {
+                target: newer.target.or(r.target),
+                link: r.link,
+                ..newer
+            }
+        } else {
+            newer
         };
     }
 }
@@ -269,6 +326,13 @@ fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Eve
         };
         let req = coalesce(first, &queue);
         let deadline = req.at + BUDGET;
+        if req.link != Link::Keep {
+            tv.disconnect();
+        }
+        if req.link == Link::Drop {
+            model_pending = false;
+            continue;
+        }
         let mut done = |r: Result<u8, Failure>| {
             model_pending |= r.is_ok() && !model_attempted;
             reply(Event::Done(req.revision, r));
@@ -308,7 +372,6 @@ mod companion;
 mod direct;
 #[cfg(windows)]
 mod lan;
-mod profile;
 mod recovery;
 mod webos;
 #[cfg(windows)]

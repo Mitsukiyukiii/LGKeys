@@ -88,7 +88,11 @@ fi
     };
     assert_eq!(run(vec![Request::new(0, None)]), (0, Ok(10)));
     assert!(!dir.join("writes").exists());
-    for v in (0..KEYS.len()).map(value).chain(PRESETS).chain([37, 1, 99]) {
+    for v in (0..KEYS.len())
+        .map(value)
+        .chain([25, 75])
+        .chain([37, 1, 99])
+    {
         assert_eq!(run(vec![Request::new(1, Some(v))]), (1, Ok(v)));
     }
     assert_eq!(
@@ -145,7 +149,7 @@ fn keep_last_confirmation_until_new_readback() {
     assert_eq!(panel.confirmed, Some(10));
     let r = panel.request(Some(37));
     assert_eq!(panel.confirmed, Some(10));
-    assert!(panel.status.busy());
+    assert_eq!(panel.status, Status::Applying);
     panel.finish(r.revision, Err(Failure::Timeout));
     assert!(panel.status.retry());
     assert_eq!(panel.confirmed, Some(10));
@@ -191,6 +195,19 @@ fn model_label_filters_unexpected_output() {
 }
 
 #[test]
+fn title_uses_the_common_model_name() {
+    for (full, short) in [
+        ("OLED55G5WUA.DUSQDJR", "G5"),
+        ("OLED65C3PUA", "C3"),
+        ("OLED48CX6LB", "OLED48CX6LB"),
+        ("OLED55", "OLED55"),
+        ("55UK6300PUE", "55UK6300PUE"),
+    ] {
+        assert_eq!(short_model(full), short);
+    }
+}
+
+#[test]
 fn worker_coalesces_writes_and_waits_for_an_actual_match() {
     use std::{collections::VecDeque, sync::mpsc};
 
@@ -225,4 +242,95 @@ fn worker_coalesces_writes_and_waits_for_an_actual_match() {
     assert_eq!(run(vec![Ok(30), Ok(60)]), Ok(60));
     assert_eq!(run(vec![Ok(30), Ok(40), Ok(50)]), Ok(50));
     assert_eq!(run(vec![Err(Failure::Timeout)]), Err(Failure::Timeout));
+}
+
+#[test]
+fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
+    let mut p = Panel::new();
+    assert_eq!((p.connection(), p.say()), ("Connecting…", String::new()));
+    let r = p.request(None);
+    p.finish(r.revision, Ok(40));
+    assert_eq!((p.connection(), p.say()), ("Connected", String::new()));
+    assert!(!p.status.retry());
+    let r = p.request(Some(60));
+    assert_eq!(p.say(), "");
+    p.finish(r.revision, Ok(40));
+    assert_eq!(p.say(), "TV stayed at 40");
+    assert_eq!((p.shown(), p.level()), (Some(40), Some(60)));
+    assert!(p.status.retry());
+    let r = p.request(None);
+    p.finish(r.revision, Err(Failure::Timeout));
+    assert_eq!(
+        (p.connection(), p.say()),
+        ("Not responding", "TV not responding".into())
+    );
+    assert!(p.status.retry());
+}
+
+#[test]
+fn disconnect_ignores_late_replies_and_reconnect_starts_clean() {
+    let mut p = Panel::new();
+    let first = p.request(None);
+    p.finish(first.revision, Ok(40));
+    let late = p.request(Some(60));
+    let r = p.disconnect();
+    assert_eq!((r.link, r.target), (Link::Drop, None));
+    assert!(!p.finish(late.revision, Ok(60)));
+    assert_eq!(
+        (p.connection(), p.shown(), p.say()),
+        ("Disconnected", None, String::new())
+    );
+    assert!(!p.status.retry());
+    let r = p.reconnect();
+    assert_eq!((r.link, r.target), (Link::Renew, None));
+    assert_eq!((p.connection(), p.shown()), ("Connecting…", None));
+    p.finish(r.revision, Ok(60));
+    assert_eq!((p.connection(), p.shown()), ("Connected", Some(60)));
+}
+
+#[test]
+fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
+    #[derive(Default)]
+    struct Script(Vec<&'static str>);
+    impl backend::Tv for &mut Script {
+        fn set(&mut self, _: u8, _: Instant) -> Result<(), Failure> {
+            self.0.push("set");
+            Ok(())
+        }
+        fn read(&mut self, _: Instant) -> Result<u8, Failure> {
+            self.0.push("read");
+            Ok(20)
+        }
+        fn model(&mut self, _: Instant) -> Result<String, Failure> {
+            self.0.push("model");
+            Err(Failure::Readback)
+        }
+        fn disconnect(&mut self) {
+            self.0.push("disconnect");
+        }
+    }
+    let run = |links: &[(Option<u8>, Link)]| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for (i, &(target, link)) in links.iter().enumerate() {
+            tx.send(Request {
+                link,
+                ..Request::new(i, target)
+            })
+            .unwrap();
+        }
+        drop(tx);
+        let mut script = Script::default();
+        let replies = std::cell::Cell::new(0);
+        worker(&mut script, rx, |_| replies.set(replies.get() + 1));
+        (script.0, replies.get())
+    };
+    // Disconnecting also throws away a change that was still waiting.
+    assert_eq!(
+        run(&[(Some(30), Link::Keep), (None, Link::Drop)]),
+        (vec!["disconnect"], 0)
+    );
+    assert_eq!(
+        run(&[(None, Link::Drop), (None, Link::Renew)]),
+        (vec!["disconnect", "read"], 1)
+    );
 }

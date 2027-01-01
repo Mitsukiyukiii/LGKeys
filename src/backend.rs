@@ -12,6 +12,8 @@ pub(crate) trait Tv {
     fn read(&mut self, deadline: Instant) -> Result<u8, Failure>;
     fn set(&mut self, target: u8, deadline: Instant) -> Result<(), Failure>;
     fn model(&mut self, deadline: Instant) -> Result<String, Failure>;
+    // The next call connects again.
+    fn disconnect(&mut self) {}
 }
 
 pub(crate) struct Cli<'a>(pub &'a Path);
@@ -124,6 +126,10 @@ impl<D: Connector, C: Tv> Tv for Backend<D, C> {
     }
     fn model(&mut self, deadline: Instant) -> Result<String, Failure> {
         self.query(deadline, |tv, d| tv.model(d))
+    }
+    fn disconnect(&mut self) {
+        self.direct = None;
+        self.retry_at = Instant::now();
     }
     fn set(&mut self, target: u8, deadline: Instant) -> Result<(), Failure> {
         if target > 100 {

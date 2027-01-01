@@ -38,7 +38,7 @@ The app depends on LGTV Companion, which is non-Microsoft software and installs 
 
 Full testing needs a compatible LG OLED TV on the same network, paired as Device1 in LGTV Companion. Without LGTV Companion, the app shows a message explaining the requirement and closes. With LGTV Companion installed but no reachable TV, the panel opens and offers Retry.
 
-To test: open the app, move the slider and release it. Close the panel to keep it in the system tray, then select the sun icon to reopen it. Choose Options > Exit LGKeys to quit.
+To test: open the app, move the slider and release it. Close the panel to keep it in the system tray, then select the TV icon to reopen it. Choose Settings > Exit to quit.
 
 ## Still needed
 

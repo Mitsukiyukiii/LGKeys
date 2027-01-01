@@ -1,0 +1,762 @@
+// The brightness window: a simple view, plus Settings or Advanced underneath.
+import "./fonts/Archivo-Regular.ttf";
+import "./fonts/Archivo-SemiBold.ttf";
+import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
+import { Look, Label, Press, Action, Choice, Dropdown, Link, TvOption, Toggle, Tab, Heading, Row } from "./parts.slint";
+import { AddTv, AddStep, FoundTv } from "./add-tv.slint";
+
+export { Look, TvOption, AddStep, FoundTv }
+
+component Shade inherits Press {
+    in property <int> level;
+    in property <string> key;
+    in property <bool> free: true;
+    in property <bool> current;
+    property <int> gray: round(12 + root.level * 2.38);
+    property <color> on-shade: root.gray < 118 ? white : black;
+    accessible-role: button;
+    accessible-label: "Set brightness to " + root.level + (root.free ? ", Ctrl Alt " + root.key : ", shortcut used by another app");
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    if root.current: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-width: 2px;
+        border-color: Look.ink;
+        border-radius: 6px;
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Look.control;
+        background: Colors.rgb(root.gray, root.gray, root.gray);
+    }
+
+    Label {
+        x: 9px;
+        y: 7px;
+        text: root.level;
+        font-size: 23px;
+        font-weight: 600;
+        color: root.on-shade;
+    }
+
+    Label {
+        x: 9px;
+        y: parent.height - 41px;
+        text: root.free ? "Ctrl Alt" : "Shortcut";
+        font-size: 13px;
+        color: root.on-shade;
+    }
+
+    Label {
+        x: 9px;
+        y: parent.height - 25px;
+        text: root.free ? root.key : "in use";
+        font-size: 13px;
+        color: root.on-shade;
+    }
+}
+
+// Drags move by 1, or by 10 with snap on. Holding Shift does the opposite.
+component Dimmer {
+    in property <bool> enabled: true;
+    in property <bool> snap;
+    in property <int> level;
+    in property <bool> known;
+    callback nudge(int);
+    callback commit();
+    // Line the ends up with the middle of the first and last shade.
+    property <length> start: (root.width - 60px) / 22;
+    property <length> span: root.width - 2 * root.start;
+    property <length> thumb: root.start + root.span * (root.known ? root.level : 0) / 100;
+    property <bool> ring;
+    property <bool> held;
+    property <bool> sliding;
+    property <length> down-at;
+    property <length> grip;
+    property <int> sent;
+    forward-focus: keys;
+    accessible-role: slider;
+    accessible-enabled: root.enabled;
+    accessible-label: "Brightness";
+    accessible-value: root.known ? "" + root.level : "";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 1;
+    accessible-action-increment => {
+        root.step(1);
+    }
+    accessible-action-decrement => {
+        root.step(-1);
+    }
+    accessible-action-set-value(value) => {
+        if (value.is-float()) {
+            root.nudge(round(clamp(value.to-float(), 0, 100)));
+        }
+    }
+
+    pure function at(position: length, step: int) -> int {
+        return round(clamp((position - root.start) / root.span, 0, 1) * 100 / step) * step;
+    }
+
+    function slide(to: int) {
+        if (to != root.sent) {
+            root.sent = to;
+            root.nudge(to);
+        }
+    }
+
+    function step(by: int) {
+        root.nudge(clamp(root.level + by, 0, 100));
+    }
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            root.ring = reason == FocusReason.tab-navigation;
+        }
+        focus-lost(reason) => {
+            root.ring = false;
+        }
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                root.step(-1);
+            } else if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                root.step(1);
+            } else if (event.text == Key.PageDown) {
+                root.step(-10);
+            } else if (event.text == Key.PageUp) {
+                root.step(10);
+            } else if (event.text == Key.Home) {
+                root.nudge(0);
+            } else if (event.text == Key.End) {
+                root.nudge(100);
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+
+    for i in 11: Rectangle {
+        x: root.start + root.span * i / 10 - 1px;
+        y: (parent.height - self.height) / 2;
+        width: 2px;
+        height: 12px;
+        background: Look.control;
+    }
+
+    Rectangle {
+        x: root.start;
+        y: (parent.height - self.height) / 2;
+        width: root.span;
+        height: 4px;
+        border-radius: 2px;
+        background: Look.line;
+    }
+
+    Rectangle {
+        x: root.start;
+        y: (parent.height - self.height) / 2;
+        width: root.thumb - root.start;
+        height: 4px;
+        border-radius: 2px;
+        background: Look.ink;
+    }
+
+    if root.known: Rectangle {
+        x: root.thumb - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.ring ? 28px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: root.ring ? 2px : 1px;
+        border-color: Look.ink;
+        background: Look.bg;
+
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Look.ink;
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.held = true;
+                root.down-at = self.mouse-x;
+                // Picking up the handle does not move it, even off center.
+                root.sliding = !root.known || abs((self.mouse-x - root.thumb) / 1px) > 14;
+                root.grip = root.sliding ? 0px : root.thumb - self.mouse-x;
+                root.sent = root.sliding ? -1 : root.level;
+            }
+            if (root.held && !root.sliding) {
+                root.sliding = abs((self.mouse-x - root.down-at) / 1px) > 2;
+            }
+            if (root.held && root.sliding && event.kind != PointerEventKind.cancel) {
+                root.slide(root.at(self.mouse-x + root.grip, root.snap != event.modifiers.shift ? 10 : 1));
+            }
+            if (root.held && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+                root.held = false;
+                root.commit();
+            }
+        }
+    }
+}
+
+export component PanelWindow inherits Window {
+    in property <image> logo;
+    in property <image> app-icon;
+    in property <string> name;
+    in property <string> model;
+    in property <string> tv-name;
+    in property <string> ip;
+    in property <string> mac;
+    in property <[TvOption]> tvs;
+    in property <AddStep> add-step;
+    in property <string> adding;
+    in property <[FoundTv]> found;
+    in property <bool> can-add;
+    // -1 until one is picked
+    in property <int> tv;
+    in property <string> connection;
+    in property <string> status;
+    in property <bool> failed;
+    // Disconnected on purpose, unlike failed.
+    in property <bool> offline;
+    in property <int> level;
+    in property <bool> known;
+    in property <[bool]> free;
+    in property <bool> at-sign-in;
+    in property <string> version;
+    in property <bool> snap;
+    // 0 system, 1 light, 2 dark
+    in property <int> appearance;
+    // 0 closed, 1 Settings, 2 Advanced
+    in-out property <int> section;
+    in-out property <int> tab;
+
+    callback nudge(int);
+    callback commit();
+    callback apply(int);
+    callback retry();
+    callback disconnect();
+    callback reconnect();
+    callback resized(bool);
+    callback toggle-sign-in();
+    callback choose-appearance(int);
+    callback toggle-snap();
+    callback search-tvs();
+    callback look-up-tv(string);
+    callback pair-tv(int);
+    callback retry-pairing();
+    callback cancel-adding();
+    callback choose-tv(int);
+    callback open-companion-page();
+    callback feedback();
+    callback close-panel();
+    callback exit();
+
+    title: "LGKeys";
+    no-frame: true;
+    icon: root.app-icon;
+    width: 880px;
+    height: root.section > 0 ? 650px : 358px;
+    background: Look.bg;
+    default-font-family: "Archivo";
+    default-font-size: 16px;
+    forward-focus: dimmer;
+
+    function toggle(section: int) {
+        if (root.section == section) {
+            root.section = 0;
+            root.resized(false);
+        } else if (root.section == 0) {
+            root.section = section;
+            root.resized(true);
+        } else {
+            root.section = section;
+        }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close-panel();
+                return accept;
+            }
+            return reject;
+        }
+
+        WindowMoveArea {
+            y: 0;
+            height: 44px;
+
+            Image {
+                x: 28px;
+                y: 11px;
+                width: 22px;
+                height: 22px;
+                source: root.logo;
+            }
+
+            title := Label {
+                x: 59px;
+                height: 100%;
+                text: root.name;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            Label {
+                x: title.x + title.width + 9px;
+                height: 100%;
+                text: root.connection;
+                font-size: 15px;
+                color: root.failed ? Look.bad : Look.mute;
+            }
+        }
+
+        close := Press {
+            x: parent.width - self.width;
+            y: 0;
+            width: 48px;
+            height: 44px;
+            accessible-role: button;
+            accessible-label: "Close to the tray";
+            accessible-action-default => {
+                self.clicked();
+            }
+            clicked => {
+                root.close-panel();
+            }
+
+            Rectangle {
+                background: close.hover ? Look.soft : transparent;
+            }
+
+            Label {
+                width: 100%;
+                height: 100%;
+                text: "×";
+                font-size: 24px;
+                horizontal-alignment: center;
+            }
+        }
+
+        number := Text {
+            x: 28px;
+            y: 48px;
+            width: max(150px, self.preferred-width);
+            height: 142px;
+            text: root.known ? "" + root.level : "~~";
+            font-family: "Archivo SemiCondensed";
+            font-size: 144px;
+            font-weight: 600;
+            letter-spacing: -5px;
+            vertical-alignment: center;
+            color: root.failed || !root.known ? Look.mute : Look.ink;
+        }
+
+        // One line beside the number: the heading, a problem, or Reconnect.
+        say := Label {
+            x: number.x + number.width + 22px;
+            y: 149px;
+            height: 32px;
+            text: root.offline ? "" : root.failed ? root.status : "Brightness";
+            font-size: 20px;
+            font-weight: 600;
+            color: root.failed ? Look.bad : Look.ink;
+            accessible-role: text;
+            accessible-label: self.text;
+            accessible-live-region: polite;
+        }
+
+        if root.failed: Action {
+            x: say.x + say.width + 14px;
+            y: 149px;
+            width: 72px;
+            text: "Retry";
+            outlined: true;
+            clicked => {
+                root.retry();
+            }
+        }
+
+        if root.offline: Action {
+            x: say.x;
+            y: 149px;
+            text: "Reconnect";
+            outlined: true;
+            clicked => {
+                root.reconnect();
+            }
+        }
+
+        dimmer := Dimmer {
+            x: 28px;
+            y: 194px;
+            width: 824px;
+            height: 44px;
+            level: root.level;
+            known: root.known;
+            snap: root.snap;
+            enabled: !root.offline;
+            opacity: root.offline ? 0.4 : 1;
+            nudge(level) => {
+                root.nudge(level);
+            }
+            commit => {
+                root.commit();
+            }
+        }
+
+        for i in 11: Shade {
+            property <length> column: (824px - 60px) / 11;
+            x: 28px + i * (self.column + 6px);
+            y: 244px;
+            width: self.column;
+            height: 86px;
+            level: i * 10;
+            key: i == 0 ? "~" : "" + mod(i, 10);
+            free: root.free[i];
+            current: root.known && root.level == i * 10;
+            enabled: !root.offline;
+            opacity: root.offline ? 0.4 : 1;
+            clicked => {
+                root.apply(i * 10);
+            }
+        }
+
+        // Tab order: brightness first, then Settings and Advanced.
+        Action {
+            x: parent.width - 36px - 2 * self.width;
+            y: 149px;
+            text: "Settings";
+            outlined: true;
+            open: root.section == 1;
+            accessible-checkable: true;
+            accessible-checked: root.section == 1;
+            clicked => {
+                root.toggle(1);
+            }
+        }
+
+        Action {
+            x: parent.width - 28px - self.width;
+            y: 149px;
+            text: "Advanced";
+            outlined: true;
+            open: root.section == 2;
+            accessible-checkable: true;
+            accessible-checked: root.section == 2;
+            clicked => {
+                root.toggle(2);
+            }
+        }
+
+        if root.section == 1: Rectangle {
+            y: 358px;
+            height: 292px;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Look.line;
+            }
+
+            HorizontalLayout {
+                x: 28px;
+                y: 1px;
+                width: self.preferred-width;
+                height: 50px;
+                spacing: 24px;
+
+                for tab-name[i] in ["App", "TV connection"]: Tab {
+                    text: tab-name;
+                    on: root.tab == i;
+                    clicked => {
+                        root.tab = i;
+                    }
+                }
+            }
+
+            if root.tab == 0: VerticalLayout {
+                x: 28px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "App";
+                }
+
+                Row {
+                    label: "Start when I sign in";
+
+                    Toggle {
+                        label: "Start when I sign in";
+                        on: root.at-sign-in;
+                        clicked => {
+                            root.toggle-sign-in();
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Appearance";
+
+                    Rectangle {
+                        border-radius: 3px;
+                        background: Look.soft;
+
+                        HorizontalLayout {
+                            for choice[i] in ["System", "Light", "Dark"]: Choice {
+                                text: choice;
+                                on: root.appearance == i;
+                                clicked => {
+                                    root.choose-appearance(i);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Snap slider to 10s";
+
+                    Toggle {
+                        label: "Snap slider to 10s";
+                        on: root.snap;
+                        clicked => {
+                            root.toggle-snap();
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Exit LGKeys";
+                    hint: "Turns off hotkeys";
+
+                    Action {
+                        text: "Exit";
+                        clicked => {
+                            root.exit();
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 0: VerticalLayout {
+                x: 462px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "About";
+                }
+
+                Row {
+                    label: "Version";
+                    value: root.version;
+                }
+
+                Row {
+                    label: "Based on";
+                    hint: "By Jörgen Persson";
+
+                    Link {
+                        text: "LGTV Companion";
+                        clicked => {
+                            root.open-companion-page();
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Built with";
+                    value: "Slint";
+                }
+
+                Row {
+                    label: "License";
+                    value: "MIT";
+                }
+            }
+
+            if root.tab == 1 && root.add-step == AddStep.closed: VerticalLayout {
+                x: 28px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: root.offline ? "TV" : "Connected TV";
+                }
+
+                Row {
+                    label: "Name";
+                    value: root.tv-name;
+                }
+
+                Row {
+                    label: "Model";
+                    value: root.model;
+                }
+
+                Row {
+                    label: "IP address";
+                    value: root.ip;
+                }
+
+                Row {
+                    label: "MAC address";
+                    value: root.mac;
+                }
+            }
+
+            if root.tab == 1 && root.add-step == AddStep.closed: VerticalLayout {
+                x: 462px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "Connection";
+                }
+
+                Row {
+                    label: "Switch TV";
+
+                    Dropdown {
+                        label: "Switch TV";
+                        options: root.tvs;
+                        current: root.tv;
+                        chosen(i) => {
+                            root.choose-tv(i);
+                        }
+                    }
+                }
+
+                Row {
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Action {
+                            text: "Add TV";
+                            enabled: root.can-add;
+                            clicked => {
+                                root.search-tvs();
+                            }
+                        }
+
+                        Action {
+                            text: root.offline ? "Reconnect" : "Disconnect";
+                            clicked => {
+                                if (root.offline) {
+                                    root.reconnect();
+                                } else {
+                                    root.disconnect();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 1 && root.add-step != AddStep.closed: AddTv {
+                x: 28px;
+                y: 57px;
+                width: 824px;
+                height: 225px;
+                step: root.add-step;
+                found: root.found;
+                name: root.adding;
+                search => {
+                    root.search-tvs();
+                }
+                look-up(address) => {
+                    root.look-up-tv(address);
+                }
+                pair(i) => {
+                    root.pair-tv(i);
+                }
+                retry => {
+                    root.retry-pairing();
+                }
+                cancel => {
+                    root.cancel-adding();
+                }
+            }
+        }
+
+        if root.section == 2: Rectangle {
+            y: 358px;
+            height: 292px;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Look.line;
+            }
+
+            VerticalLayout {
+                x: 28px;
+                y: 18px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "On the horizon…";
+                }
+
+                Row {
+                    label: "Picture";
+                    hint: "Picture modes, contrast, color and motion";
+                }
+
+                Row {
+                    label: "Gaming";
+                    hint: "Game Optimizer and black stabilizer";
+                }
+
+                Row {
+                    label: "Inputs and sound";
+                    hint: "HDMI inputs, volume and sound modes";
+                }
+
+                Row {
+                    label: "Profiles";
+                    hint: "Save a set of picture settings and switch to it";
+                }
+            }
+
+            Action {
+                x: parent.width - 28px - self.width;
+                y: 18px;
+                text: "Feedback";
+                clicked => {
+                    root.feedback();
+                }
+            }
+        }
+
+        Rectangle {
+            border-width: 1px;
+            border-color: Look.light ? #8b9094 : black;
+        }
+    }
+}

@@ -1,7 +1,9 @@
-// All HWNDs and UI state belong to the message thread. The worker posts only numbers.
+// The Slint window and a hidden Win32 window share one thread. The hidden window
+// owns the hotkeys, the tray icon and messages from the TV worker.
 use super::*;
+use slint::{ComponentHandle, Image, ModelRc, PhysicalPosition, SharedPixelBuffer, VecModel};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     env,
     mem::{size_of, zeroed},
     path::PathBuf,
@@ -14,50 +16,64 @@ use windows_sys::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{LibraryLoader::GetModuleHandleW, Registry::*},
-        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 
-mod draw;
-mod package;
-mod tray;
+#[allow(clippy::all)]
+mod ui {
+    slint::include_modules!();
+}
+#[cfg(test)]
+use ui::{AddStep, FoundTv};
+use ui::{Look, PanelWindow, TvOption};
 
+mod logo;
+mod package;
+#[cfg(test)]
+mod screens;
+mod settings;
+mod tray;
+mod tvs;
+
+// packaging/installer.iss finds the running app by this class name.
 const CLASS: PCWSTR = w!("LGKeys.BrightnessPanel");
-const TBM_GETPOS: u32 = WM_USER;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const TRAY: u32 = WM_APP + 1;
 const SHOW: u32 = WM_APP + 2;
 const RESULT: u32 = WM_APP + 3;
-const REPORT: u32 = WM_APP + 4;
 // Posted by packaging/installer.iss. WM_CLOSE only hides the panel.
 const QUIT: u32 = WM_APP + 5;
 const BASE: usize = 0x4700;
-const FIRST: usize = 100;
-const REFRESH: usize = 110;
-const OPTIONS: usize = 111;
-const SLIDER: usize = 112;
 const COMMIT: usize = 1;
-const PROGRESS: usize = 2;
-const WIDTH: i32 = 448;
-const HEIGHT: i32 = 352;
+const FRONT: usize = 2;
+// These match ui/panel.slint.
+const WIDTH: i32 = 880;
+const HEIGHT: i32 = 358;
+const SETTINGS_HEIGHT: i32 = 650;
 
 struct App {
     hwnd: HWND,
-    slider: HWND,
-    icon: HICON,
-    dpi: i32,
+    ui: PanelWindow,
+    icon: Cell<HICON>,
     taskbar_created: u32,
     has_icon: Cell<bool>,
     keys: Vec<usize>,
-    profile: RefCell<profile::Capture>,
-    report: RefCell<Option<String>>,
     panel: RefCell<Panel>,
     tx: mpsc::Sender<Request>,
     events: mpsc::Receiver<Event>,
-    model: RefCell<Option<String>>,
+    // Where the window was, and how far Settings pushed it up.
+    position: Cell<Option<PhysicalPosition>>,
+    lifted: Cell<i32>,
 }
 
-thread_local! { static APP:OnceCell<App>=const{OnceCell::new()}; }
+// Never freed, so Slint is not torn down while the thread exits.
+thread_local! { static APP: Cell<Option<&'static App>> = const { Cell::new(None) }; }
+
+fn app() -> Option<&'static App> {
+    APP.with(Cell::get)
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
@@ -73,179 +89,297 @@ pub fn error(s: &str) {
     }
 }
 
+fn picture(size: u32, pixels: &[u8]) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels, size, size))
+}
+
+fn mark(size: u32, light: bool) -> Image {
+    let colors = if light { logo::DARK } else { logo::LIGHT };
+    picture(size, &logo::draw(size, colors))
+}
+
+unsafe fn browse(url: PCWSTR) {
+    ShellExecuteW(null_mut(), w!("open"), url, null(), null(), SW_SHOWNORMAL);
+}
+
+unsafe fn work_area(monitor: HMONITOR) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..zeroed()
+    };
+    GetMonitorInfoW(monitor, &mut info);
+    info.rcWork
+}
+
 impl App {
-    fn px(&self, v: i32) -> i32 {
-        (v * self.dpi + 48) / 96
+    fn sync(&self) {
+        let p = self.panel.borrow();
+        let ui = &self.ui;
+        ui.set_known(p.shown().is_some());
+        ui.set_level(p.shown().unwrap_or(0).into());
+        ui.set_connection(p.connection().into());
+        ui.set_status(p.say().into());
+        ui.set_failed(p.status.retry());
+        ui.set_offline(p.status == Status::Disconnected);
     }
 
-    unsafe fn redraw(&self) {
-        InvalidateRect(self.hwnd, null(), 0);
-        for i in FIRST..FIRST + PRESETS.len() {
-            InvalidateRect(GetDlgItem(self.hwnd, i as i32), null(), 0);
-        }
-    }
-    unsafe fn sync(&self) {
-        let level = self.panel.borrow().level();
-        if let Some(v) = level {
-            SendMessageW(self.slider, TBM_SETPOS, 1, v as isize);
-        }
-        InvalidateRect(self.slider, null(), 0);
-        self.redraw();
-        let label = if self.panel.borrow().status.retry() {
-            w!("Retry")
-        } else {
-            w!("Refresh")
-        };
-        let button = GetDlgItem(self.hwnd, REFRESH as i32);
-        SetWindowTextW(button, label);
-        InvalidateRect(button, null(), 0);
+    unsafe fn update_tray(&self) {
         if !self.notify(NIM_MODIFY) {
             self.has_icon.set(self.notify(NIM_ADD));
         }
     }
+
+    fn offline(&self) -> bool {
+        self.panel.borrow().status == Status::Disconnected
+    }
+
     unsafe fn send(&self, target: Option<u8>) {
+        if self.offline() {
+            // Show why the shortcut did nothing.
+            return self.open();
+        }
         KillTimer(self.hwnd, COMMIT);
         let r = self.panel.borrow_mut().request(target);
+        self.queue(r);
+    }
+
+    unsafe fn disconnect(&self) {
+        KillTimer(self.hwnd, COMMIT);
+        let r = self.panel.borrow_mut().disconnect();
+        self.queue(r);
+        self.update_tray();
+    }
+
+    unsafe fn reconnect(&self) {
+        KillTimer(self.hwnd, COMMIT);
+        let r = self.panel.borrow_mut().reconnect();
+        self.queue(r);
+        self.update_tray();
+    }
+
+    unsafe fn queue(&self, r: Request) {
         if self.tx.send(r).is_err() {
             self.panel
                 .borrow_mut()
                 .finish(r.revision, Err(Failure::Unavailable));
-        } else {
-            SetTimer(self.hwnd, PROGRESS, 500, None);
+            self.update_tray();
         }
         self.sync();
     }
+
     unsafe fn refresh(&self) {
         let status = self.panel.borrow().status;
         if !matches!(
             status,
-            Status::Applying | Status::Preview | Status::Verifying
+            Status::Applying | Status::Preview | Status::Verifying | Status::Disconnected
         ) {
             self.send(None);
         }
     }
+
+    // Arrow keys and dragging send once they pause.
+    unsafe fn nudge(&self, level: i32) {
+        if self.offline() {
+            return self.open();
+        }
+        self.panel.borrow_mut().preview(level.clamp(0, 100) as u8);
+        self.sync();
+        if SetTimer(self.hwnd, COMMIT, 140, None) == 0 {
+            self.commit();
+        }
+    }
+
+    unsafe fn commit(&self) {
+        KillTimer(self.hwnd, COMMIT);
+        let (status, level) = {
+            let p = self.panel.borrow();
+            (p.status, p.level())
+        };
+        if status == Status::Preview {
+            self.send(level);
+        }
+    }
+
+    unsafe fn retry(&self) {
+        let (status, target) = {
+            let p = self.panel.borrow();
+            (p.status, p.requested)
+        };
+        if status.retry() {
+            self.send(target);
+        }
+    }
+
+    unsafe fn toggle_sign_in(&self) {
+        if let Err(e) = settings::toggle_sign_in() {
+            error(&e);
+        }
+        self.ui.set_at_sign_in(settings::at_sign_in());
+    }
+
+    unsafe fn restyle(&self) {
+        self.ui.set_appearance(settings::appearance() as i32);
+        self.look(settings::light());
+    }
+
+    unsafe fn show_tvs(&self) {
+        let (list, active) = (tvs::list(), tvs::active());
+        let current = list.iter().position(|tv| tv.id == active);
+        let tv = current.map(|i| &list[i]);
+        let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
+        self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
+        self.ui
+            .set_ip(known(tv.and_then(|tv| tv.ip).map(|ip| ip.to_string())));
+        self.ui
+            .set_mac(known(tv.and_then(|tv| tv.macs.first()).map(tvs::mac)));
+        self.ui.set_tv(current.map_or(-1, |i| i as i32));
+        let options = list.iter().map(|tv| TvOption {
+            name: tv.name.as_str().into(),
+            available: tv.paired,
+        });
+        self.ui
+            .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
+    }
+
+    unsafe fn choose_tv(&self, index: i32) {
+        let list = tvs::list();
+        if let Some(tv) = usize::try_from(index).ok().and_then(|i| list.get(i)) {
+            tvs::choose(&tv.id);
+            self.ui.set_name("LG TV".into());
+            self.ui.set_model("Unknown".into());
+            self.show_tvs();
+            self.reconnect();
+        }
+    }
+
+    fn look(&self, light: bool) {
+        self.ui.global::<Look>().set_light(light);
+        let size = (22. * self.ui.window().scale_factor()).round() as u32;
+        self.ui.set_logo(mark(size.max(16), light));
+    }
+
+    fn panel_window(&self) -> Option<HWND> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let handle = self.ui.window().window_handle();
+        let raw = handle.window_handle().ok()?.as_raw();
+        match raw {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
+            _ => None,
+        }
+    }
+
+    // The bottom right corner of the screen the pointer is on.
+    unsafe fn corner(&self) -> PhysicalPosition {
+        let mut pt: POINT = zeroed();
+        GetCursorPos(&mut pt);
+        let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let (mut dpi, mut unused) = (96, 96);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
+        let px = |v: i32| v * dpi as i32 / 96;
+        let area = work_area(monitor);
+        let height = if self.ui.get_section() > 0 {
+            SETTINGS_HEIGHT
+        } else {
+            HEIGHT
+        };
+        PhysicalPosition::new(
+            (area.right - px(WIDTH + 12)).max(area.left),
+            (area.bottom - px(height + 12)).max(area.top),
+        )
+    }
+
+    // Keep Settings on the screen, then put the window back afterwards.
+    unsafe fn resized(&self, settings: bool) {
+        let window = self.ui.window();
+        let position = window.position();
+        let y = if settings {
+            let Some(hwnd) = self.panel_window() else {
+                return;
+            };
+            let area = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+            let height = (SETTINGS_HEIGHT as f32 * window.scale_factor()).ceil() as i32;
+            position.y.min(area.bottom - height).max(area.top)
+        } else {
+            position.y + self.lifted.get()
+        };
+        self.lifted
+            .set(if settings { (position.y - y).max(0) } else { 0 });
+        if y != position.y {
+            window.set_position(PhysicalPosition::new(position.x, y));
+        }
+    }
+
     unsafe fn open(&self) {
-        ShowWindow(self.hwnd, SW_RESTORE);
-        SetForegroundWindow(self.hwnd);
-        SetFocus(self.slider);
+        let window = self.ui.window();
+        if !window.is_visible() {
+            self.ui.set_at_sign_in(settings::at_sign_in());
+            self.show_tvs();
+            window.set_position(self.position.get().unwrap_or_else(|| self.corner()));
+            if let Err(e) = self.ui.show() {
+                return error(&format!("Could not open the LGKeys window: {e}"));
+            }
+        }
+        window.set_minimized(false);
+        // Slint creates the native window a moment later.
+        SetTimer(self.hwnd, FRONT, 15, None);
         let status = self.panel.borrow().status;
         if !status.retry() {
             self.refresh();
         }
     }
+
+    unsafe fn bring_to_front(&self) {
+        let Some(hwnd) = self.panel_window() else {
+            return;
+        };
+        KillTimer(self.hwnd, FRONT);
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&DWMWCP_ROUND as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+        self.look(self.ui.global::<Look>().get_light());
+        SetForegroundWindow(hwnd);
+    }
+
     unsafe fn hide(&self) {
-        if self.has_icon.get() {
-            ShowWindow(self.hwnd, SW_HIDE);
-        } else {
+        if !self.has_icon.get() {
             DestroyWindow(self.hwnd);
+        } else if self.ui.window().is_visible() {
+            self.position.set(Some(self.ui.window().position()));
+            let _ = self.ui.hide();
         }
     }
+
     unsafe fn message(&self, msg: u32, wp: usize, lp: isize) -> isize {
         let h = self.hwnd;
         match msg {
             WM_HOTKEY if self.keys.contains(&wp) => self.send(Some(value(wp - BASE))),
-            WM_COMMAND if wp >> 16 == 0 => {
-                let id = wp & 0xffff;
-                if (FIRST..FIRST + PRESETS.len()).contains(&id) {
-                    self.send(Some(PRESETS[id - FIRST]));
-                } else if id == REFRESH {
-                    let (status, target) = {
-                        let p = self.panel.borrow();
-                        (p.status, p.requested)
-                    };
-                    if status.retry() {
-                        self.send(target);
-                    } else if !status.busy() {
-                        self.refresh();
-                    }
-                } else if id == OPTIONS {
-                    self.menu(true);
-                } else if id == IDCANCEL as usize {
-                    self.hide();
-                }
-            }
-            WM_HSCROLL if lp as HWND == self.slider => {
-                let v = SendMessageW(self.slider, TBM_GETPOS, 0, 0) as u8;
-                let event = (wp & 0xffff) as u32;
-                if event != TB_ENDTRACK {
-                    self.panel.borrow_mut().preview(v);
-                    self.redraw();
-                    // Dragging is local. Arrow keys and track clicks use a short debounce.
-                    KillTimer(h, COMMIT);
-                    if event != TB_THUMBTRACK && SetTimer(h, COMMIT, 140, None) == 0 {
-                        self.send(Some(v));
-                    }
-                } else {
-                    let status = self.panel.borrow().status;
-                    if status == Status::Preview {
-                        self.send(Some(v));
-                    }
-                }
-            }
-            WM_TIMER if wp == COMMIT => {
-                KillTimer(h, COMMIT);
-                let (status, v) = {
-                    let p = self.panel.borrow();
-                    (p.status, p.level())
-                };
-                if status == Status::Preview {
-                    self.send(v);
-                }
-            }
-            WM_TIMER if wp == PROGRESS => {
-                let status = self.panel.borrow().status;
-                if status.busy() {
-                    InvalidateRect(h, null(), 0);
-                } else {
-                    KillTimer(h, PROGRESS);
-                }
-            }
+            WM_TIMER if wp == COMMIT => self.commit(),
+            WM_TIMER if wp == FRONT => self.bring_to_front(),
             RESULT => {
                 while let Ok(event) = self.events.try_recv() {
                     match event {
                         Event::Model(label) => {
-                            *self.model.borrow_mut() = Some(label);
-                            InvalidateRect(h, null(), 0);
+                            self.ui
+                                .set_name(format!("LG {}", short_model(&label)).into());
+                            self.ui.set_model(label.into());
                         }
                         Event::Checking(id) => {
                             let mut p = self.panel.borrow_mut();
                             if id == p.revision {
                                 p.status = Status::Verifying;
                             }
-                            drop(p);
-                            InvalidateRect(h, null(), 0);
                         }
                         Event::Done(id, result) => {
                             let updated = self.panel.borrow_mut().finish(id, result);
                             if updated {
-                                KillTimer(h, PROGRESS);
                                 self.sync();
+                                self.update_tray();
                             }
                         }
                     }
-                }
-            }
-            WM_PAINT => self.paint(),
-            WM_ERASEBKGND => return 1,
-            WM_DRAWITEM if wp != 0 => {
-                self.button(&*(lp as *const DRAWITEMSTRUCT));
-                return 1;
-            }
-            WM_NOTIFY if lp != 0 => {
-                let hdr = &*(lp as *const NMHDR);
-                if hdr.hwndFrom == self.slider && hdr.code == NM_CUSTOMDRAW {
-                    let cd = &*(lp as *const NMCUSTOMDRAW);
-                    if cd.dwDrawStage == CDDS_PREPAINT {
-                        self.track(cd.hdc);
-                        return CDRF_SKIPDEFAULT as isize;
-                    }
-                }
-                return DefWindowProcW(h, msg, wp, lp);
-            }
-            REPORT => {
-                let report = self.report.borrow_mut().take();
-                if let Some(report) = report {
-                    MessageBoxW(h, wide(&report).as_ptr(), w!("LGKeys drag profile"), MB_OK);
                 }
             }
             SHOW => self.open(),
@@ -254,7 +388,7 @@ impl App {
             }
             TRAY => match lp as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_SELECT | NIN_KEYSELECT => self.open(),
-                WM_RBUTTONUP | WM_CONTEXTMENU => self.menu(false),
+                WM_RBUTTONUP | WM_CONTEXTMENU => self.menu(),
                 _ => {}
             },
             x if x == self.taskbar_created && x != 0 => {
@@ -264,44 +398,73 @@ impl App {
                     self.open();
                 }
             }
+            WM_SETTINGCHANGE => {
+                let old = self.icon.replace(tray::icon());
+                self.update_tray();
+                DestroyIcon(old);
+                self.restyle();
+            }
             WM_CLOSE => self.hide(),
             WM_DESTROY => {
                 self.notify(NIM_DELETE);
                 for &id in &self.keys {
                     UnregisterHotKey(h, id as i32);
                 }
-                DestroyIcon(self.icon);
-                PostQuitMessage(0);
+                DestroyIcon(self.icon.get());
+                let _ = slint::quit_event_loop();
             }
             _ => return DefWindowProcW(h, msg, wp, lp),
         }
         0
     }
+
+    fn connect(&'static self) {
+        let ui = &self.ui;
+        unsafe {
+            ui.on_commit(|| self.commit());
+            ui.on_nudge(|level| self.nudge(level));
+            ui.on_apply(|level| self.send(Some(level.clamp(0, 100) as u8)));
+            ui.on_retry(|| self.retry());
+            ui.on_disconnect(|| self.disconnect());
+            ui.on_reconnect(|| self.reconnect());
+            ui.on_resized(|settings| self.resized(settings));
+            ui.on_toggle_sign_in(|| self.toggle_sign_in());
+            ui.on_choose_appearance(|choice| {
+                settings::set_appearance(match choice {
+                    1 => settings::Appearance::Light,
+                    2 => settings::Appearance::Dark,
+                    _ => settings::Appearance::System,
+                });
+                self.restyle();
+            });
+            ui.on_toggle_snap(|| {
+                settings::set_snap(!settings::snap());
+                self.ui.set_snap(settings::snap());
+            });
+            ui.on_open_companion_page(|| {
+                browse(w!("https://github.com/JPersson77/LGTVCompanion"));
+            });
+            ui.on_choose_tv(|i| self.choose_tv(i));
+            ui.on_feedback(|| {
+                browse(w!("https://github.com/Mitsukiyukiii/LGKeys/issues"));
+            });
+            ui.on_close_panel(|| self.hide());
+            ui.on_exit(|| {
+                DestroyWindow(self.hwnd);
+            });
+            ui.window().on_close_requested(|| {
+                self.hide();
+                slint::CloseRequestResponse::KeepWindowShown
+            });
+        }
+    }
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
-    APP.with(|slot| match slot.get() {
-        Some(a) if a.hwnd == hwnd => {
-            match msg {
-                WM_ENTERSIZEMOVE => a.profile.borrow_mut().begin(),
-                WM_MOVE => a.profile.borrow_mut().moved(),
-                WM_EXITSIZEMOVE => {
-                    if let Some(text) = a.profile.borrow_mut().end() {
-                        *a.report.borrow_mut() = Some(text);
-                        PostMessageW(hwnd, REPORT, 0, 0);
-                    }
-                }
-                _ => {}
-            }
-            let start = a.profile.borrow().active().then(Instant::now);
-            let result = a.message(msg, wp, lp);
-            if let Some(t) = start {
-                a.profile.borrow_mut().sample(msg == WM_PAINT, t.elapsed());
-            }
-            result
-        }
+    match app() {
+        Some(a) if a.hwnd == hwnd => a.message(msg, wp, lp),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
-    })
+    }
 }
 
 pub fn run() -> Result<(), String> {
@@ -310,10 +473,12 @@ pub fn run() -> Result<(), String> {
             .join("LGTV Companion")
             .join("LGTVcli.exe");
     unsafe {
-        SetProcessDPIAware();
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let previous = FindWindowW(CLASS, null());
         if !previous.is_null() {
-            SetForegroundWindow(previous);
+            let mut process = 0;
+            GetWindowThreadProcessId(previous, &mut process);
+            AllowSetForegroundWindow(process);
             PostMessageW(previous, SHOW, 0, 0);
             return Ok(());
         }
@@ -321,130 +486,39 @@ pub fn run() -> Result<(), String> {
         if !exe.is_file() && !config.is_file() {
             return Err("Install LGTV Companion in its default folder and pair Device1.".into());
         }
-        let dpi = GetDpiForSystem().max(96) as i32;
-        let px = |v: i32| (v * dpi + 48) / 96;
-        let module = GetModuleHandleW(null());
-        let icon = tray::sun();
+        let icon = tray::icon();
         if icon.is_null() {
             return Err("Could not create the LGKeys tray icon.".into());
         }
+        let module = GetModuleHandleW(null());
         let class = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: module,
             lpszClassName: CLASS,
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hIcon: icon,
             ..zeroed()
         };
         if RegisterClassW(&class) == 0 {
-            return Err("Could not register the panel.".into());
+            return Err("Could not register LGKeys with Windows.".into());
         }
-        let controls = INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_BAR_CLASSES,
-        };
-        if InitCommonControlsEx(&controls) == 0 {
-            return Err("Windows common controls unavailable.".into());
-        }
-        let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-        let mut r = RECT {
-            left: 0,
-            top: 0,
-            right: px(WIDTH),
-            bottom: px(HEIGHT),
-        };
-        AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi as u32);
-        let (width, height) = (r.right - r.left, r.bottom - r.top);
-        let mut pt: POINT = zeroed();
-        GetCursorPos(&mut pt);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..zeroed()
-        };
-        GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info);
-        let area = info.rcWork;
+        // Not message-only: it has to hear about taskbar restarts and theme changes.
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_TOOLWINDOW,
             CLASS,
-            w!("LGKeys"),
-            style,
-            (area.right - width - px(12)).max(area.left),
-            (area.bottom - height - px(12)).max(area.top),
-            width,
-            height,
+            w!("LGKeys background"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
             null_mut(),
             null_mut(),
             module,
             null(),
         );
         if hwnd.is_null() {
-            return Err("Unable to create the LGKeys panel.".into());
+            return Err("Could not start LGKeys.".into());
         }
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-            (&1i32 as *const i32).cast(),
-            4,
-        );
-        let child = |id: usize,
-                     kind: PCWSTR,
-                     title: &str,
-                     flags: u32,
-                     rect: [i32; 4]|
-         -> Result<HWND, String> {
-            let [x, y, w, h] = rect.map(px);
-            let result = CreateWindowExW(
-                0,
-                kind,
-                wide(title).as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | flags,
-                x,
-                y,
-                w,
-                h,
-                hwnd,
-                id as HMENU,
-                module,
-                null(),
-            );
-            if result.is_null() {
-                Err(format!("Unable to create {title}."))
-            } else {
-                Ok(result)
-            }
-        };
-        let slider = child(
-            SLIDER,
-            TRACKBAR_CLASSW,
-            "OLED brightness",
-            TBS_NOTICKS,
-            [14, 76, 420, 34],
-        )?;
-        SendMessageW(slider, TBM_SETRANGE, 0, 100 << 16);
-        SendMessageW(slider, TBM_SETPAGESIZE, 0, 10);
-        for (i, v) in PRESETS.iter().enumerate() {
-            child(
-                FIRST + i,
-                w!("BUTTON"),
-                &v.to_string(),
-                BS_OWNERDRAW as u32,
-                [22 + i as i32 * 83, 118, 72, 38],
-            )?;
-        }
-        child(
-            REFRESH,
-            w!("BUTTON"),
-            "Refresh",
-            BS_OWNERDRAW as u32,
-            [238, 297, 90, 37],
-        )?;
-        child(
-            OPTIONS,
-            w!("BUTTON"),
-            "Options",
-            BS_OWNERDRAW as u32,
-            [337, 297, 89, 37],
-        )?;
+        let ui = PanelWindow::new().map_err(|e| format!("Could not create the window: {e}"))?;
         let keys: Vec<_> = KEYS
             .iter()
             .enumerate()
@@ -454,6 +528,15 @@ pub fn run() -> Result<(), String> {
                     .then_some(id)
             })
             .collect();
+        let free: Vec<bool> = (0..KEYS.len())
+            .map(|i| keys.contains(&(BASE + i)))
+            .collect();
+        ui.set_free(ModelRc::new(VecModel::from(free)));
+        ui.set_app_icon(picture(64, &logo::tile(64)));
+        ui.set_name("LG TV".into());
+        ui.set_model("Unknown".into());
+        ui.set_version(env!("CARGO_PKG_VERSION").into());
+
         let (tx, rx) = mpsc::channel();
         let address = hwnd as usize;
         let (out, events) = mpsc::channel();
@@ -466,37 +549,29 @@ pub fn run() -> Result<(), String> {
             let tv = backend::Backend::new(direct::Companion::new(config), backend::Cli(&exe));
             worker(tv, rx, post);
         });
-        APP.with(|slot| {
-            let a = slot.get_or_init(|| App {
-                hwnd,
-                slider,
-                icon,
-                dpi,
-                keys,
-                tx,
-                events,
-                model: RefCell::new(None),
-                profile: RefCell::default(),
-                report: RefCell::default(),
-                panel: RefCell::new(Panel::new()),
-                taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
-                has_icon: Cell::new(false),
-            });
-            a.has_icon.set(a.notify(NIM_ADD));
-            let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
-            if !quiet || !a.has_icon.get() || a.keys.len() != KEYS.len() {
-                a.open();
-            }
-        });
-        let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE as usize {
-                SendMessageW(hwnd, WM_CLOSE, 0, 0);
-            } else if msg.message == WM_HOTKEY || IsDialogMessageW(hwnd, &msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+        let a: &'static App = Box::leak(Box::new(App {
+            hwnd,
+            ui,
+            icon: Cell::new(icon),
+            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            has_icon: Cell::new(false),
+            keys,
+            panel: RefCell::new(Panel::new()),
+            tx,
+            events,
+            position: Cell::new(None),
+            lifted: Cell::new(0),
+        }));
+        APP.with(|slot| slot.set(Some(a)));
+        a.connect();
+        a.restyle();
+        a.ui.set_snap(settings::snap());
+        a.sync();
+        a.has_icon.set(a.notify(NIM_ADD));
+        let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
+        if !quiet || !a.has_icon.get() || a.keys.len() != KEYS.len() {
+            a.open();
         }
+        slint::run_event_loop_until_quit().map_err(|e| format!("The LGKeys window stopped: {e}"))
     }
-    Ok(())
 }
