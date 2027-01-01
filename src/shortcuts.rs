@@ -218,7 +218,7 @@ impl Default for Settings {
         Self {
             hotkeys: defaults(),
             appearance: Appearance::default(),
-            snap: false,
+            snap: true,
             increment: 10,
         }
     }
@@ -389,9 +389,21 @@ mod tests {
     }
 
     #[test]
+    fn fresh_settings_snap_to_tens_and_saved_off_stays_off() {
+        let defaults = Settings::default();
+        assert_eq!((defaults.snap, defaults.increment), (true, 10));
+        let mut old = json::parse(&to_json(&defaults)).unwrap();
+        old.remove("snapIncrement");
+        old["snapSlider"] = false.into();
+        let saved = from_json(&old.dump(), &defaults).unwrap();
+        assert_eq!((saved.snap, saved.increment), (false, 10));
+    }
+
+    #[test]
     fn turning_snap_off_keeps_the_step_in_exports() {
         for increment in 1..=100 {
             let settings = Settings {
+                snap: false,
                 increment,
                 ..Default::default()
             };
@@ -473,7 +485,7 @@ mod tests {
             ("\"format\": 1", "\"format\": 2"),
             ("\"format\": 1", "\"format\": \"1\""),
             ("\"dark\"", "\"pink\""),
-            ("\"snapSlider\": false", "\"snapSlider\": 1"),
+            ("\"snapSlider\": true", "\"snapSlider\": 1"),
             ("\"snapIncrement\": 10", "\"snapIncrement\": 0"),
             ("\"snapIncrement\": 10", "\"snapIncrement\": 101"),
             ("\"snapIncrement\": 10", "\"snapIncrement\": 2.5"),

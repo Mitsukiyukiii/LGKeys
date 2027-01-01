@@ -46,6 +46,11 @@ export component Press {
 
     area := TouchArea {
         enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                keys.focus();
+            }
+        }
         clicked => {
             root.clicked();
         }

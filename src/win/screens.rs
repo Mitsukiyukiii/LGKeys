@@ -64,14 +64,34 @@ fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
     click(window, 398., 563.);
     assert!(ui.get_snap());
     assert_eq!(ui.get_increment(), 7);
-    click(window, 340., 563.);
-    for key in ["2", "5", "0"] {
+    let press = |key: &str| {
         for event in [
             WindowEvent::KeyPressed { text: key.into() },
             WindowEvent::KeyReleased { text: key.into() },
         ] {
             window.dispatch_event_with_result(event).unwrap();
         }
+    };
+    for (x, y) in [(85., 563.), (440., 475.), (570., 216.), (380., 518.)] {
+        click(window, 340., 563.);
+        press("3");
+        assert_eq!(ui.get_increment(), 3);
+        click(window, x, y);
+        press("5");
+        assert_eq!(
+            ui.get_increment(),
+            3,
+            "increment still focused after {x}, {y}"
+        );
+    }
+    click(window, 340., 563.);
+    press("4");
+    press("\n");
+    press("5");
+    assert_eq!(ui.get_increment(), 4, "Enter should finish editing");
+    click(window, 340., 563.);
+    for key in ["2", "5", "0"] {
+        press(key);
     }
     // 25 is accepted. Typing an extra zero must not set a step of 250.
     assert_eq!(ui.get_increment(), 25);
@@ -180,6 +200,7 @@ fn draw_all() {
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
+        ("free-slider", false, Status::Ready, 0, 0),
         ("maximum", false, Status::Ready, 0, 0),
         ("first-tv", false, Status::Failed(Failure::NotPaired), 0, 0),
         (
@@ -241,7 +262,7 @@ fn draw_all() {
         }
         p.status = state;
         ui.set_setup(p.help().is_some());
-        ui.set_snap(name == "snap");
+        ui.set_snap(!matches!(name, "free-slider" | "settings-light"));
         ui.set_increment(if name == "snap" { 7 } else { 10 });
         ui.set_first_tv(name == "first-tv");
         ui.set_paired_with(

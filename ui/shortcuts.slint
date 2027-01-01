@@ -80,6 +80,7 @@ export component Amount {
     in property <int> owner;
     in property <string> label;
     callback change(int);
+    callback accepted();
     width: root.buttons ? 140px : 52px;
     height: 32px;
 
@@ -131,12 +132,13 @@ export component Amount {
             accessible-value: self.text;
             edited => {
                 if (self.text.is-float() && self.text.to-float() >= root.minimum && self.text.to-float() <= 100
-                    && floor(self.text.to-float()) == self.text.to-float()) {
+                    && (root.buttons || floor(self.text.to-float()) == self.text.to-float())) {
                     root.change(round(self.text.to-float()));
                 }
             }
             accepted => {
                 root.show();
+                root.accepted();
             }
             changed has-focus => {
                 if (self.has-focus) {

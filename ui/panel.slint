@@ -157,10 +157,9 @@ component Dimmer {
         }
     }
 
-    property <int> tick: root.snap && root.increment > 1 ? root.increment : 10;
-    for i in (ceil(100 / root.tick) + 1): Rectangle {
-        property <int> mark: min(i * root.tick, 100);
-        property <bool> major: root.tick >= 5 || mod(self.mark, 10) == 0;
+    for i in (root.snap ? ceil(100 / root.increment) + 1 : 0): Rectangle {
+        property <int> mark: min(i * root.increment, 100);
+        property <bool> major: root.increment >= 5 || mod(self.mark, 10) == 0;
         x: root.start + root.span * self.mark / 100 - self.width / 2;
         y: (parent.height - self.height) / 2;
         width: self.major ? 2px : 1px;
@@ -208,6 +207,7 @@ component Dimmer {
         enabled: root.enabled;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                keys.focus();
                 root.held = true;
                 root.down-at = self.mouse-x;
                 // Picking up the handle does not move it, even off center.
@@ -265,7 +265,7 @@ export component PanelWindow inherits Window {
     in property <bool> hotkey-note-bad;
     in property <bool> at-sign-in;
     in property <string> version;
-    in property <bool> snap;
+    in property <bool> snap: true;
     in property <int> increment: 10;
     // 0 system, 1 light, 2 dark
     in property <int> appearance;
@@ -333,8 +333,8 @@ export component PanelWindow inherits Window {
         }
     }
 
-    FocusScope {
-        focus-on-click: false;
+    panel := FocusScope {
+        focus-on-click: true;
         focus-on-tab-navigation: false;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
@@ -614,6 +614,9 @@ export component PanelWindow inherits Window {
                             value: root.increment;
                             change(step) => {
                                 root.change-increment(step);
+                            }
+                            accepted => {
+                                panel.focus();
                             }
                         }
                         Toggle {
