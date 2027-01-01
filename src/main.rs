@@ -1,14 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 use std::{
-    path::Path,
-    process::{Command, Stdio},
     sync::mpsc::Receiver,
     thread,
     time::{Duration, Instant},
 };
 
-const DEVICE: &str = "Device1";
 // US top row, left to right. VK_OEM_3 = grave/tilde, 0x30..39 = regular digits.
 const KEYS: &[u32; 11] = &[
     0xc0, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30,
@@ -37,71 +34,24 @@ enum Failure {
     Unavailable,
     Readback,
     Range,
+    // This TV has no encrypted connection, which only LGTV Companion can use.
+    NoCompanion,
+    NotPaired,
+    TvGone,
+    // The TV forgot LGKeys, or this Windows account cannot read the key.
+    PairAgain,
+    // The file with the TVs cannot be understood.
+    Damaged,
 }
-
-enum Action {
-    Read,
-    Set(u8),
-    Model,
+impl Failure {
+    // Nothing is wrong with the TV. The person has to set something up first.
+    fn setup(self) -> bool {
+        matches!(
+            self,
+            Self::NoCompanion | Self::NotPaired | Self::TvGone | Self::PairAgain | Self::Damaged
+        )
+    }
 }
-
-fn run_cli(exe: &Path, action: Action, deadline: Instant) -> Result<String, Failure> {
-    if Instant::now() >= deadline {
-        return Err(Failure::Timeout);
-    }
-    let mut cmd = Command::new(exe);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    match action {
-        Action::Set(v) if v > 100 => return Err(Failure::Range),
-        Action::Set(v) => {
-            cmd.arg("-backlight").arg(v.to_string());
-        }
-        Action::Read => {
-            cmd.args([
-                "-ok",
-                "backlight",
-                "-get_system_settings",
-                "picture",
-                r#"["backlight"]"#,
-            ]);
-        }
-        Action::Model => {
-            cmd.args(["-ok", "modelName", "-request", "system/getSystemInfo"]);
-        }
-    }
-    let mut child = cmd.arg(DEVICE).spawn().map_err(|_| Failure::Start)?;
-    let limit = deadline.min(Instant::now() + Duration::from_secs(6));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < limit => thread::sleep(Duration::from_millis(15)),
-            event => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(if event.is_err() {
-                    Failure::Unavailable
-                } else {
-                    Failure::Timeout
-                });
-            }
-        }
-    }
-    let out = child.wait_with_output().map_err(|_| Failure::Unavailable)?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let luna = matches!(action, Action::Set(_)) && text.contains("Cannot relay luna response");
-    if !luna && (!out.status.success() || text.contains("\"error\"")) {
-        return Err(Failure::Unavailable);
-    }
-    Ok(text)
-}
-
 fn parse_model(raw: &str) -> Option<String> {
     let name = raw.trim().trim_matches('"').trim();
     // Only a model label belongs in the panel, never raw CLI output.
@@ -126,10 +76,6 @@ fn short_model(name: &str) -> &str {
         }
         _ => name,
     }
-}
-
-fn read(exe: &Path, deadline: Instant) -> Result<u8, Failure> {
-    parse_level(&run_cli(exe, Action::Read, deadline)?).ok_or(Failure::Readback)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,6 +119,15 @@ impl Status {
     }
 }
 
+/// A button to show beside the problem.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum Help {
+    GetCompanion,
+    AddTv,
+    PairAgain,
+}
+
 #[derive(Debug, PartialEq)]
 enum Step {
     Read,
@@ -187,6 +142,8 @@ struct Panel {
     requested: Option<u8>,
     confirmed: Option<u8>,
     status: Status,
+    // A background read is on its way.
+    watching: bool,
 }
 impl Panel {
     fn new() -> Self {
@@ -196,6 +153,7 @@ impl Panel {
             requested: None,
             confirmed: None,
             status: Status::Reading,
+            watching: false,
         }
     }
     fn level(&self) -> Option<u8> {
@@ -211,12 +169,14 @@ impl Panel {
     }
     fn preview(&mut self, v: u8) {
         self.revision = self.revision.wrapping_add(1);
+        self.watching = false;
         self.steps = 0;
         self.requested = Some(v);
         self.status = Status::Preview;
     }
     fn request(&mut self, target: Option<u8>) -> Request {
         self.revision = self.revision.wrapping_add(1);
+        self.watching = false;
         self.steps = 0;
         self.requested = target;
         self.status = if target.is_some() {
@@ -225,6 +185,15 @@ impl Panel {
             Status::Reading
         };
         Request::new(self.revision, target)
+    }
+    // Another PC or the remote may have changed the TV. This read keeps the current
+    // revision, so its answer is ignored once the person touches anything.
+    fn watch(&mut self) -> Option<Request> {
+        if self.watching || self.status != Status::Ready {
+            return None;
+        }
+        self.watching = true;
+        Some(Request::new(self.revision, None))
     }
     // Move from a level that is already on its way, or ask for a fresh one first.
     fn step(&mut self, by: i32) -> Step {
@@ -259,13 +228,18 @@ impl Panel {
         if revision != self.revision {
             return false;
         }
+        self.watching = false;
         let steps = std::mem::take(&mut self.steps);
         match result {
             Ok(actual) => {
+                // A level that is neither the old one nor the requested one was set
+                // by someone else meanwhile. Theirs was last, so it stands.
+                let theirs = self.confirmed.is_some_and(|old| old != actual);
+                let missed = self.requested.is_some_and(|wanted| wanted != actual);
                 self.confirmed = Some(actual);
                 if steps != 0 {
                     self.move_from(actual, steps);
-                } else if self.requested.is_some_and(|v| v != actual) {
+                } else if missed && !theirs {
                     self.status = Status::Mismatch;
                 } else {
                     self.status = Status::Ready;
@@ -279,16 +253,35 @@ impl Panel {
     // The short state beside the TV name.
     fn connection(&self) -> &'static str {
         match (self.status, self.confirmed) {
+            (Status::Failed(e), _) if e.setup() => "Not set up",
             (Status::Failed(_), _) => "Not responding",
             (Status::Disconnected, _) => "Disconnected",
             (_, None) => "Connecting…",
             _ => "Connected",
         }
     }
+    // What the window can offer to put it right.
+    #[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
+    fn help(&self) -> Option<Help> {
+        let Status::Failed(e) = self.status else {
+            return None;
+        };
+        match e {
+            Failure::NoCompanion => Some(Help::GetCompanion),
+            Failure::NotPaired => Some(Help::AddTv),
+            Failure::PairAgain | Failure::Damaged => Some(Help::PairAgain),
+            _ => None,
+        }
+    }
     // What went wrong, shown in place of the heading. Empty when all is well.
     fn say(&self) -> String {
         match (self.status, self.confirmed) {
             (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
+            (Status::Failed(Failure::NoCompanion), _) => "Needs LGTV Companion".into(),
+            (Status::Failed(Failure::NotPaired), _) => "Add your TV".into(),
+            (Status::Failed(Failure::TvGone), _) => "TV gone. Choose another.".into(),
+            (Status::Failed(Failure::PairAgain), _) => "Pair this TV again".into(),
+            (Status::Failed(Failure::Damaged), _) => "Saved TVs are damaged".into(),
             (Status::Failed(_), _) => "TV not responding".into(),
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
             (Status::Mismatch, None) => "TV kept another value".into(),
@@ -301,7 +294,11 @@ impl Panel {
 enum Event {
     Checking(usize),
     Done(usize, Result<u8, Failure>),
+    // Empty after switching to another TV.
     Model(String),
+    // Progress of finding or pairing a TV.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Adding(add::Adding),
 }
 
 // Keep only the final value of a burst. Bound the quiet period for sustained input.
@@ -358,8 +355,11 @@ fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Eve
         };
         let req = coalesce(first, &queue);
         let deadline = req.at + BUDGET;
-        if req.link != Link::Keep {
-            tv.disconnect();
+        if req.link != Link::Keep && tv.disconnect() {
+            // Forget the other TV's model and ask this one.
+            model_attempted = false;
+            model_pending = false;
+            reply(Event::Model(String::new()));
         }
         if req.link == Link::Drop {
             model_pending = false;
@@ -398,14 +398,19 @@ fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Eve
         }
     }
 }
+mod add;
 mod backend;
 mod companion;
 #[cfg(windows)]
 mod direct;
 #[cfg(windows)]
+mod folders;
+#[cfg(windows)]
 mod lan;
 mod recovery;
 mod shortcuts;
+mod store;
+mod tvs;
 mod webos;
 #[cfg(windows)]
 mod win;

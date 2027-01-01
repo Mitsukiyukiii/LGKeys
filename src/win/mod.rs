@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     env,
     mem::{size_of, zeroed},
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::mpsc,
 };
@@ -36,7 +36,6 @@ mod screens;
 mod settings;
 mod store;
 mod tray;
-mod tvs;
 
 // packaging/installer.iss finds the running app by this class name.
 const CLASS: PCWSTR = w!("LGKeys.BrightnessPanel");
@@ -48,6 +47,7 @@ const RESULT: u32 = WM_APP + 3;
 const QUIT: u32 = WM_APP + 5;
 const COMMIT: usize = 1;
 const FRONT: usize = 2;
+const WATCH: usize = 3;
 // These match ui/panel.slint.
 const WIDTH: i32 = 880;
 const HEIGHT: i32 = 358;
@@ -67,6 +67,9 @@ struct App {
     // Where the window was, and how far Settings pushed it up.
     position: Cell<Option<PhysicalPosition>>,
     lifted: Cell<i32>,
+    tvs: tvs::Tvs,
+    // From when the list of TVs was last shown.
+    stamp: Cell<tvs::Stamp>,
 }
 
 // Never freed, so Slint is not torn down while the thread exits.
@@ -227,28 +230,30 @@ impl App {
     }
 
     unsafe fn show_tvs(&self) {
-        let (list, active) = (tvs::list(), tvs::active());
-        let current = list.iter().position(|tv| tv.id == active);
-        let tv = current.map(|i| &list[i]);
+        self.stamp.set(self.tvs.stamp());
+        let list = self.tvs.list().unwrap_or_default();
+        let active = self.tvs.active();
+        let tv = active.as_ref();
+        let current = list.iter().position(|other| Some(other) == tv);
         let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
         self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
         self.ui
             .set_ip(known(tv.and_then(|tv| tv.ip).map(|ip| ip.to_string())));
         self.ui
-            .set_mac(known(tv.and_then(|tv| tv.macs.first()).map(tvs::mac)));
+            .set_mac(known(tv.and_then(|tv| tv.macs.first()).map(tvs::mac_text)));
         self.ui.set_tv(current.map_or(-1, |i| i as i32));
         let options = list.iter().map(|tv| TvOption {
             name: tv.name.as_str().into(),
-            available: tv.paired,
+            available: tv.problem.is_none(),
         });
         self.ui
             .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
     }
 
     unsafe fn choose_tv(&self, index: i32) {
-        let list = tvs::list();
+        let list = self.tvs.list().unwrap_or_default();
         if let Some(tv) = usize::try_from(index).ok().and_then(|i| list.get(i)) {
-            tvs::choose(&tv.id);
+            self.tvs.select(&tv.id);
             self.ui.set_name("LG TV".into());
             self.ui.set_model("Unknown".into());
             self.show_tvs();
@@ -330,9 +335,27 @@ impl App {
         window.set_minimized(false);
         // Slint creates the native window a moment later.
         SetTimer(self.hwnd, FRONT, 15, None);
-        let status = self.panel.borrow().status;
-        if !status.retry() {
+        SetTimer(self.hwnd, WATCH, 2000, None);
+        // Keep a change that did not work, for Retry. Read again after anything else.
+        let keep = {
+            let p = self.panel.borrow();
+            p.status.retry() && p.requested.is_some()
+        };
+        if !keep {
             self.refresh();
+        }
+    }
+
+    // Only while the window can be seen. Nothing is read from the tray.
+    unsafe fn watch(&self) {
+        let window = self.ui.window();
+        if !window.is_visible() {
+            KillTimer(self.hwnd, WATCH);
+        } else if !window.is_minimized() {
+            let next = self.panel.borrow_mut().watch();
+            if let Some(r) = next {
+                let _ = self.tx.send(r);
+            }
         }
     }
 
@@ -369,14 +392,21 @@ impl App {
             WM_TIMER if wp == keys::CAPTURE => self.watch_capture(),
             WM_TIMER if wp == COMMIT => self.commit(),
             WM_TIMER if wp == FRONT => self.bring_to_front(),
+            WM_TIMER if wp == WATCH => self.watch(),
             RESULT => {
                 while let Ok(event) = self.events.try_recv() {
                     match event {
+                        Event::Model(label) if label.is_empty() => {
+                            self.ui.set_name("LG TV".into());
+                            self.ui.set_model("Unknown".into());
+                        }
                         Event::Model(label) => {
                             self.ui
                                 .set_name(format!("LG {}", short_model(&label)).into());
                             self.ui.set_model(label.into());
                         }
+                        // For the Add TV page, which is not there yet.
+                        Event::Adding(_) => {}
                         Event::Checking(id) => {
                             let mut p = self.panel.borrow_mut();
                             if id == p.revision {
@@ -384,8 +414,16 @@ impl App {
                             }
                         }
                         Event::Done(id, result) => {
-                            let updated = self.panel.borrow_mut().finish(id, result);
+                            let updated = {
+                                let mut p = self.panel.borrow_mut();
+                                let before = (p.status, p.shown());
+                                p.finish(id, result) && before != (p.status, p.shown())
+                            };
                             if updated {
+                                // The worker may have found the TV at a new address.
+                                if self.tvs.stamp() != self.stamp.get() {
+                                    self.show_tvs();
+                                }
                                 self.sync();
                                 self.update_tray();
                                 if self.panel.borrow().status == Status::Preview {
@@ -483,10 +521,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
 }
 
 pub fn run() -> Result<(), String> {
-    let exe =
-        PathBuf::from(env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
-            .join("LGTV Companion")
-            .join("LGTVcli.exe");
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let previous = FindWindowW(CLASS, null());
@@ -497,10 +531,13 @@ pub fn run() -> Result<(), String> {
             PostMessageW(previous, SHOW, 0, 0);
             return Ok(());
         }
-        let config = direct::config_path().ok_or("Companion configuration folder unavailable.")?;
-        if !exe.is_file() && !config.is_file() {
-            return Err("Install LGTV Companion in its default folder and pair Device1.".into());
-        }
+        let folder = folders::local().ok_or("Windows’ app data folder is unavailable.")?;
+        let tvs = tvs::Tvs::new(
+            crate::store::Store::new(folder.join("LGKeys").join("TVs.json")),
+            companion::Companion::standard(),
+            settings::tv(),
+            settings::set_tv,
+        );
         let icon = tray::icon();
         if icon.is_null() {
             return Err("Could not create the LGKeys tray icon.".into());
@@ -542,13 +579,14 @@ pub fn run() -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         let address = hwnd as usize;
         let (out, events) = mpsc::channel();
+        let shared = tvs.clone();
         thread::spawn(move || {
             let post = move |event: Event| {
                 if out.send(event).is_ok() {
                     PostMessageW(address as HWND, RESULT, 0, 0);
                 }
             };
-            let tv = backend::Backend::new(direct::Companion::new(config), backend::Cli(&exe));
+            let tv = backend::Backend::new(direct::Dialer::new(shared));
             worker(tv, rx, post);
         });
         let (store, problem) = store::Store::open();
@@ -565,6 +603,8 @@ pub fn run() -> Result<(), String> {
             events,
             position: Cell::new(None),
             lifted: Cell::new(0),
+            tvs,
+            stamp: Cell::default(),
         }));
         APP.with(|slot| slot.set(Some(a)));
         a.connect();

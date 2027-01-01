@@ -104,3 +104,40 @@ pub(super) unsafe fn toggle_sign_in() -> Result<(), String> {
         ))
     }
 }
+
+const TV: PCWSTR = w!("ActiveTV");
+
+/// The TV chosen in the window. It stays on this PC, out of the exported settings.
+pub(super) fn tv() -> Option<String> {
+    let mut buf = [0u16; 512];
+    let mut bytes = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: Windows writes at most `bytes` bytes and ends the text with a NUL.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            OWN,
+            TV,
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let end = buf.iter().position(|c| *c == 0)?;
+    (code == ERROR_SUCCESS && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
+}
+
+pub(super) fn set_tv(id: &str) {
+    let value = wide(id);
+    // SAFETY: the value is NUL-terminated and outlives the call.
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            OWN,
+            TV,
+            REG_SZ,
+            value.as_ptr().cast(),
+            (value.len() * 2) as u32,
+        );
+    }
+}

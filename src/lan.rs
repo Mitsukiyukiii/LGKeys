@@ -1,7 +1,8 @@
-//! Paired TV lookup on the local IPv4 link. SSDP can warm the neighbor
+//! TV lookup on the local IPv4 networks. SSDP can warm the neighbor
 //! cache, but only a fresh ARP lookup can confirm a candidate.
 use crate::{
-    recovery::{Lan, Seen},
+    recovery::{webos_reply, Lan, Seen},
+    tvs::Mac,
     Failure,
 };
 use std::{
@@ -41,7 +42,17 @@ fn ipv4(addr: &SOCKADDR_INET) -> Option<Ipv4Addr> {
     }
 }
 
-#[derive(PartialEq)]
+// Connected, and Ethernet or Wi-Fi.
+unsafe fn usable(index: u32) -> bool {
+    let mut adapter = MIB_IF_ROW2 {
+        InterfaceIndex: index,
+        ..Default::default()
+    };
+    GetIfEntry2(&mut adapter) == 0
+        && adapter.OperStatus == IfOperStatusUp
+        && matches!(adapter.Type, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211)
+}
+
 struct Link {
     index: u32,
     source: Ipv4Addr,
@@ -59,6 +70,38 @@ impl Link {
             && ip_bits != (network | !self.mask)
     }
 
+    // Every connected Ethernet or Wi-Fi network, whichever one the TV is on.
+    fn all() -> Vec<Self> {
+        let mut table = null_mut();
+        let mut links = Vec::new();
+        // SAFETY: IP Helper allocates a contiguous table of NumEntries rows. Only
+        // copied values escape, and the allocation is released once.
+        unsafe {
+            if GetUnicastIpAddressTable(AF_INET, &mut table) != 0 || table.is_null() {
+                return links;
+            }
+            let rows = std::slice::from_raw_parts(
+                (&raw const (*table).Table).cast::<MIB_UNICASTIPADDRESS_ROW>(),
+                (*table).NumEntries as usize,
+            );
+            for row in rows {
+                let (index, prefix) = (row.InterfaceIndex, row.OnLinkPrefixLength);
+                let Some(source) = ipv4(&row.Address) else {
+                    continue;
+                };
+                if source.is_private() && (8..=30).contains(&prefix) && usable(index) {
+                    links.push(Self {
+                        index,
+                        source,
+                        mask: u32::MAX << (32 - prefix),
+                    });
+                }
+            }
+            FreeMibTable(table.cast());
+        }
+        links
+    }
+
     fn for_peer(ip: Ipv4Addr) -> Option<Self> {
         let mut index = 0;
         let mut route = MIB_IPFORWARD_ROW2::default();
@@ -74,14 +117,7 @@ impl Link {
             {
                 return None;
             }
-            let mut adapter = MIB_IF_ROW2 {
-                InterfaceIndex: index,
-                ..Default::default()
-            };
-            if GetIfEntry2(&mut adapter) != 0
-                || adapter.OperStatus != IfOperStatusUp
-                || !matches!(adapter.Type, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211)
-            {
+            if !usable(index) {
                 return None;
             }
         }
@@ -101,14 +137,13 @@ impl Link {
 // Multicast is unacknowledged on Wi-Fi, so ask twice. The TV may still have our
 // address cached and never send an ARP request itself. Treat only the packet
 // source as a hint, never a URL.
-fn discover(saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) -> Option<()> {
+fn discover(link: &Link, deadline: Instant, reply: &Sender<Seen>) -> Option<()> {
     const SSDP: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 255, 255, 250), 1900);
     const SEARCH: &[u8] = b"M-SEARCH * HTTP/1.1\r\n\
         HOST: 239.255.255.250:1900\r\n\
         MAN: \"ssdp:discover\"\r\n\
         MX: 1\r\n\
         ST: urn:lge-com:service:webos-second-screen:1\r\n\r\n";
-    let link = Link::for_peer(saved)?;
     let socket = UdpSocket::bind((link.source, 0)).ok()?;
     // SAFETY: the Winsock socket and four network-order source octets
     // remain live for the call. Pin multicast to the same LAN as unicast.
@@ -149,14 +184,13 @@ fn discover(saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) -> Option<
             Err(e) if !matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => break,
             _ => continue,
         };
-        if link.contains(ip)
-            && !hints.contains(&ip)
-            && crate::recovery::webos_reply(&buf[..len])
-            && Link::for_peer(ip).as_ref() == Some(&link)
-        {
+        if !link.contains(ip) || hints.contains(&ip) || Link::for_peer(ip).is_none() {
+            continue;
+        }
+        if let Some(name) = webos_reply(&buf[..len]) {
             hints.push(ip);
             // The caller stops listening once it has verified an address.
-            reply.send(Seen::Hint(ip)).ok()?;
+            reply.send(Seen::Hint(ip, name)).ok()?;
         }
     }
     Some(())
@@ -167,7 +201,7 @@ fn discover(saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) -> Option<
 type Waiting = Vec<(Ipv4Addr, Vec<Sender<Seen>>)>;
 static ACTIVE: Mutex<Waiting> = Mutex::new(Vec::new());
 
-fn finish(ip: Ipv4Addr, mac: Option<[u8; 6]>) {
+fn finish(ip: Ipv4Addr, mac: Option<Mac>) {
     let Ok(mut active) = ACTIVE.lock() else {
         return;
     };
@@ -179,10 +213,17 @@ fn finish(ip: Ipv4Addr, mac: Option<[u8; 6]>) {
 }
 
 impl Lan for Windows {
-    fn search(&self, saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) {
+    fn search(&self, deadline: Instant, reply: &Sender<Seen>) {
         let tx = reply.clone();
         let started = thread::Builder::new().spawn(move || {
-            discover(saved, deadline, &tx);
+            let links = Link::all();
+            thread::scope(|scope| {
+                for link in &links {
+                    let tx = tx.clone();
+                    let _ = thread::Builder::new()
+                        .spawn_scoped(scope, move || discover(link, deadline, &tx));
+                }
+            });
             let _ = tx.send(Seen::Searched);
         });
         if started.is_err() {
@@ -190,16 +231,10 @@ impl Lan for Windows {
         }
     }
 
-    fn candidates(
-        &self,
-        saved: Ipv4Addr,
-        macs: &[[u8; 6]],
-        deadline: Instant,
-    ) -> Result<Vec<Ipv4Addr>, Failure> {
+    fn candidates(&self, macs: &[Mac], deadline: Instant) -> Result<Vec<Ipv4Addr>, Failure> {
         if Instant::now() >= deadline {
             return Err(Failure::Timeout);
         }
-        let link = Link::for_peer(saved).ok_or(Failure::Unavailable)?;
         let mut table = null_mut();
         // SAFETY: IP Helper allocates a contiguous table of NumEntries rows.
         // Only copied IPv4 addresses escape; the allocation is released once.
@@ -215,18 +250,14 @@ impl Lan for Windows {
         };
         let mut ips = Vec::new();
         for row in rows {
-            if row.InterfaceIndex != link.index
-                || row.PhysicalAddressLength != 6
+            if row.PhysicalAddressLength != 6
                 || ![NlnsReachable, NlnsStale, NlnsDelay, NlnsProbe].contains(&row.State)
                 || !macs.iter().any(|mac| mac[..] == row.PhysicalAddress[..6])
             {
                 continue;
             }
-            if let Some(ip) = ipv4(&row.Address) {
-                if link.contains(ip) && Link::for_peer(ip).as_ref() == Some(&link) {
-                    ips.push(ip);
-                }
-            }
+            // Only an address on a connected network can be checked.
+            ips.extend(ipv4(&row.Address).filter(|ip| Link::for_peer(*ip).is_some()));
         }
         // SAFETY: all borrows of this successful GetIpNetTable2 result ended.
         unsafe { FreeMibTable(table.cast()) };

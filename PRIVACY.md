@@ -6,11 +6,15 @@ LGKeys does not collect, sell or send personal information to its developer or a
 
 LGKeys works on your home network:
 
-- It reads the TV address, hardware address and pairing key that LGTV Companion has already saved on your PC. It uses them to connect to your TV.
+- It searches your local network for LG TVs when you ask it to, and when a saved TV has moved.
+- When you pair a TV, it saves the TV's name, address, hardware address and pairing key on your PC, in `%LOCALAPPDATA%\LGKeys`. Windows encrypts the key for your account.
+- If LGTV Companion is installed, LGKeys also reads the TVs saved there. It never changes them.
 - It sends brightness requests to your TV and reads back the brightness level and TV model.
-- If your TV's network address changes, LGKeys looks for it on your local network. After confirming that it is the same TV, it updates that address in LGTV Companion's settings.
+- If your TV's network address changes, LGKeys confirms that it is the same TV and saves the new address in its own file.
 
-Drag timings from **Profile next drag** stay in memory and are discarded when LGKeys closes. If you turn on **Start at sign-in**, Windows stores that choice. Your hotkeys, appearance and slider choice are saved in a file on your PC. **Export** writes a copy of that file where you choose. Neither holds anything about your TV.
+Uninstalling LGKeys asks whether to delete your settings and saved TVs too. It keeps them unless you say yes.
+
+If you turn on **Start at sign-in**, Windows stores that choice. Your hotkeys, appearance and slider choice are saved in a file on your PC. **Export** writes a copy of that file where you choose. Neither holds anything about your TV.
 
 LGTV Companion and your LG TV are separate products with their own privacy practices. The Microsoft Store may collect information about downloads under Microsoft's privacy policy.
 

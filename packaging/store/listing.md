@@ -16,8 +16,6 @@ Nothing here has been submitted. The name LGKeys is reserved in Partner Center.
 
 ## Description
 
-Requires LGTV Companion, a separate free app by Jörgen Persson, with your TV already paired as Device1. Get it at https://github.com/JPersson77/LGTVCompanion.
-
 Change the OLED pixel brightness of a compatible LG TV from your Windows PC. Use the slider, five presets or keyboard shortcuts, and see the level your TV reports after each change.
 
 - Hold Ctrl + Alt and tap a number key to set brightness in steps of 10
@@ -30,13 +28,13 @@ Based on LGTV Companion by Jörgen Persson, which is also MIT licensed. This app
 
 ## Why the app needs runFullTrust
 
-This is a Win32 desktop app. It registers system-wide keyboard shortcuts, shows a system tray icon, reads LGTV Companion's settings in ProgramData and runs LGTV Companion's command-line tool when a direct TV connection is unavailable. It does not request administrator access.
+This is a Win32 desktop app. It registers system-wide keyboard shortcuts, shows a system tray icon, finds and controls TVs on the local network, and stores their pairing keys encrypted for the current user. If LGTV Companion is installed, it also reads that app's settings in ProgramData and runs its command-line tool for older TVs. It does not request administrator access.
 
 ## Notes for certification
 
-The app depends on LGTV Companion, which is non-Microsoft software and installs a Windows service. The dependency is disclosed at the start of the description.
+The app needs no other software. LGTV Companion, a separate free app, is optional.
 
-Full testing needs a compatible LG OLED TV on the same network, paired as Device1 in LGTV Companion. Without LGTV Companion, the app shows a message explaining the requirement and closes. With LGTV Companion installed but no reachable TV, the panel opens and offers Retry.
+Full testing needs a compatible LG OLED TV on the same network. The panel always opens. With no TV added it says to add one, and with no reachable TV it offers Retry.
 
 To test: open the app, move the slider and release it. Close the panel to keep it in the system tray, then select the TV icon to reopen it. Choose Settings > Exit to quit.
 

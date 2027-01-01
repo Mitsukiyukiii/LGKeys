@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::mpsc;
 #[test]
 fn all_us_keys_map_to_the_requested_levels() {
     for (slot, (vk, target)) in [
@@ -43,6 +44,14 @@ fn accept_only_valid_readback() {
 }
 
 #[cfg(unix)]
+fn tool(exe: &std::path::Path) -> companion::Cli {
+    companion::Cli {
+        exe: exe.to_owned(),
+        device: "Device1".into(),
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn mock_cli_round_trip_and_mismatch() {
     use std::{fs, os::unix::fs::PermissionsExt};
@@ -73,13 +82,13 @@ fi
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(dir.join("level"), "10").unwrap();
     let run = |requests: Vec<Request>| {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         for r in requests {
             tx.send(r).unwrap();
         }
         drop(tx);
         let got = std::cell::Cell::new(None);
-        worker(backend::Cli(&exe), rx, |event| {
+        worker(tool(&exe), rx, |event| {
             if let Event::Done(id, r) = event {
                 got.set(Some((id, r)));
             }
@@ -107,10 +116,10 @@ fi
 
     // An obsolete verification gives way to the next target, including during backoff.
     fs::write(dir.join("reads"), "").unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (out, events) = std::sync::mpsc::channel();
-    let path = exe.clone();
-    let handle = thread::spawn(move || worker(backend::Cli(&path), rx, |e| out.send(e).unwrap()));
+    let (tx, rx) = mpsc::channel();
+    let (out, events) = mpsc::channel();
+    let cli = tool(&exe);
+    let handle = thread::spawn(move || worker(cli, rx, |e| out.send(e).unwrap()));
     tx.send(Request::new(1, Some(40))).unwrap();
     assert!(matches!(events.recv().unwrap(), Event::Checking(1)));
     tx.send(Request::new(2, Some(50))).unwrap();
@@ -132,7 +141,7 @@ fi
     fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
     let t = Instant::now();
     assert_eq!(
-        read(&exe, t + Duration::from_millis(80)),
+        backend::Tv::read(&mut tool(&exe), t + Duration::from_millis(80)),
         Err(Failure::Timeout)
     );
     assert!(t.elapsed() < Duration::from_secs(2));
@@ -209,7 +218,7 @@ fn title_uses_the_common_model_name() {
 
 #[test]
 fn worker_coalesces_writes_and_waits_for_an_actual_match() {
-    use std::{collections::VecDeque, sync::mpsc};
+    use std::collections::VecDeque;
 
     struct Script(VecDeque<Result<u8, Failure>>);
     impl backend::Tv for Script {
@@ -265,6 +274,40 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
         ("Not responding", "TV not responding".into())
     );
     assert!(p.status.retry());
+    assert_eq!(p.help(), None);
+}
+
+#[test]
+fn missing_setup_says_so_and_what_would_help() {
+    for (problem, text, help) in [
+        (
+            Failure::NoCompanion,
+            "Needs LGTV Companion",
+            Some(Help::GetCompanion),
+        ),
+        (Failure::NotPaired, "Add your TV", Some(Help::AddTv)),
+        (Failure::TvGone, "TV gone. Choose another.", None),
+        (
+            Failure::PairAgain,
+            "Pair this TV again",
+            Some(Help::PairAgain),
+        ),
+        (
+            Failure::Damaged,
+            "Saved TVs are damaged",
+            Some(Help::PairAgain),
+        ),
+    ] {
+        let mut p = Panel::new();
+        let r = p.request(None);
+        p.finish(r.revision, Err(problem));
+        assert_eq!((p.connection(), p.say()), ("Not set up", text.into()));
+        assert_eq!(p.help(), help);
+        assert!(p.status.retry());
+        let r = p.request(None);
+        p.finish(r.revision, Ok(40));
+        assert_eq!((p.connection(), p.help()), ("Connected", None));
+    }
 }
 
 #[test]
@@ -305,12 +348,13 @@ fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
             self.0.push("model");
             Err(Failure::Readback)
         }
-        fn disconnect(&mut self) {
+        fn disconnect(&mut self) -> bool {
             self.0.push("disconnect");
+            false
         }
     }
     let run = |links: &[(Option<u8>, Link)]| {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         for (i, &(target, link)) in links.iter().enumerate() {
             tx.send(Request {
                 link,
@@ -333,6 +377,139 @@ fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
         run(&[(None, Link::Drop), (None, Link::Renew)]),
         (vec!["disconnect", "read"], 1)
     );
+}
+
+/// One TV that several PCs are connected to.
+#[derive(Clone, Default)]
+struct SharedTv(std::rc::Rc<std::cell::RefCell<Shared>>);
+#[derive(Default)]
+struct Shared {
+    level: u8,
+    writes: Vec<u8>,
+    // Someone else's change, right after the next write.
+    then: Option<u8>,
+    // The TV accepts writes but does nothing.
+    stuck: bool,
+}
+
+impl backend::Tv for SharedTv {
+    fn read(&mut self, _: Instant) -> Result<u8, Failure> {
+        Ok(self.0.borrow().level)
+    }
+    fn set(&mut self, target: u8, _: Instant) -> Result<(), Failure> {
+        let mut tv = self.0.borrow_mut();
+        tv.writes.push(target);
+        if !tv.stuck {
+            tv.level = target;
+        }
+        if let Some(other) = tv.then.take() {
+            tv.level = other;
+        }
+        Ok(())
+    }
+    fn model(&mut self, _: Instant) -> Result<String, Failure> {
+        Err(Failure::Readback)
+    }
+}
+
+// One PC's window and worker handling one request.
+fn serve(tv: &SharedTv, panel: &mut Panel, request: Request) -> bool {
+    let (tx, rx) = mpsc::channel();
+    tx.send(request).unwrap();
+    drop(tx);
+    let last = std::cell::Cell::new(None);
+    worker(tv.clone(), rx, |event| {
+        if let Event::Done(id, result) = event {
+            last.set(Some((id, result)));
+        }
+    });
+    let (id, result) = last.take().unwrap();
+    panel.finish(id, result)
+}
+
+fn two_pcs(level: u8) -> (SharedTv, Panel, Panel) {
+    let tv = SharedTv::default();
+    tv.0.borrow_mut().level = level;
+    let (mut a, mut b) = (Panel::new(), Panel::new());
+    for panel in [&mut a, &mut b] {
+        let r = panel.request(None);
+        assert!(serve(&tv, panel, r));
+        assert_eq!(panel.shown(), Some(level));
+    }
+    (tv, a, b)
+}
+
+fn look(tv: &SharedTv, panel: &mut Panel) {
+    let r = panel.watch().expect("ready to look");
+    // Only one at a time.
+    assert!(panel.watch().is_none());
+    assert!(serve(tv, panel, r));
+}
+
+#[test]
+fn two_pcs_taking_turns_both_show_what_the_tv_has() {
+    let (tv, mut a, mut b) = two_pcs(40);
+    for (turn, level) in [10, 90, 30, 70].into_iter().enumerate() {
+        let (one, other) = if turn % 2 == 0 {
+            (&mut a, &mut b)
+        } else {
+            (&mut b, &mut a)
+        };
+        let r = one.request(Some(level));
+        assert!(serve(&tv, one, r));
+        look(&tv, other);
+        for panel in [&*one, &*other] {
+            assert_eq!((panel.status, panel.shown()), (Status::Ready, Some(level)));
+        }
+    }
+    // Looking never writes.
+    assert_eq!(tv.0.borrow().writes, [10, 90, 30, 70]);
+}
+
+#[test]
+fn two_pcs_at_once_settle_on_the_last_change() {
+    let (tv, mut a, mut b) = two_pcs(40);
+    // B's change lands between A's change and A's check.
+    tv.0.borrow_mut().then = Some(80);
+    let r = a.request(Some(20));
+    assert!(serve(&tv, &mut a, r));
+    look(&tv, &mut b);
+    for panel in [&mut a, &mut b] {
+        assert_eq!((panel.status, panel.shown()), (Status::Ready, Some(80)));
+        assert_eq!((panel.requested, panel.say()), (None, String::new()));
+        look(&tv, panel);
+    }
+    assert_eq!(tv.0.borrow().writes, [20]);
+}
+
+#[test]
+fn a_tv_that_keeps_its_old_level_is_still_a_problem() {
+    let (tv, mut a, _) = two_pcs(40);
+    tv.0.borrow_mut().stuck = true;
+    let r = a.request(Some(20));
+    assert!(serve(&tv, &mut a, r));
+    assert_eq!((a.status, a.shown()), (Status::Mismatch, Some(40)));
+    // Retry is the person's choice, and looking must not take it away.
+    assert!(a.watch().is_none());
+    assert_eq!(tv.0.borrow().writes, [20]);
+}
+
+#[test]
+fn a_change_elsewhere_does_not_interrupt_a_drag() {
+    let (tv, mut a, _) = two_pcs(40);
+    let late = a.watch().unwrap();
+    tv.0.borrow_mut().level = 90;
+    a.preview(55);
+    assert!(a.watch().is_none());
+    assert!(!serve(&tv, &mut a, late));
+    assert_eq!((a.status, a.level()), (Status::Preview, Some(55)));
+    assert!(tv.0.borrow().writes.is_empty());
+    let r = a.request(Some(55));
+    assert!(a.watch().is_none());
+    assert!(serve(&tv, &mut a, r));
+    assert_eq!((a.status, a.shown()), (Status::Ready, Some(55)));
+    look(&tv, &mut a);
+    assert_eq!(tv.0.borrow().writes, [55]);
 }
 
 #[test]

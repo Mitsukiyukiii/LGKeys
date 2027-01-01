@@ -1,17 +1,18 @@
 //! WinHTTP owns TLS, the WebSocket upgrade, frame validation and ping replies.
 //! All TV I/O is performed off the window thread.
 use crate::{
-    companion::Pairing,
+    add::{Dial, Stop},
+    backend::Tv,
     lan::Windows,
     recovery::{self, Direct},
+    tvs::{Pairing, Tvs},
     webos::{Session, Wire},
     Failure,
 };
 use std::{
-    ffi::{c_void, OsString},
-    net::{SocketAddr, TcpStream},
-    os::windows::ffi::OsStringExt,
-    path::PathBuf,
+    collections::HashMap,
+    ffi::c_void,
+    net::Ipv4Addr,
     ptr::{null, null_mut},
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
@@ -22,89 +23,60 @@ use windows_sys::{
     Win32::{
         Networking::WinHttp::*,
         Security::Cryptography::{CertFreeCertificateContext, CERT_CONTEXT},
-        UI::Shell::{SHGetFolderPathW, CSIDL_COMMON_APPDATA},
     },
 };
 
-pub(crate) fn config_path() -> Option<PathBuf> {
-    // Match LGTVcli's shared folder even when a launcher overrides ProgramData.
-    let mut dir = [0u16; 260];
-    // SAFETY: SHGetFolderPathW writes at most MAX_PATH UTF-16 code units.
-    let result = unsafe {
-        SHGetFolderPathW(
-            null_mut(),
-            CSIDL_COMMON_APPDATA as i32,
-            null_mut(),
-            0,
-            dir.as_mut_ptr(),
-        )
-    };
-    let len = dir.iter().position(|c| *c == 0)?;
-    if result != 0 || len == 0 {
-        return None;
-    }
-    Some(
-        PathBuf::from(OsString::from_wide(&dir[..len]))
-            .join("LGTV Companion")
-            .join("config.json"),
-    )
-}
+pub(crate) type Dialer = recovery::Dialer<Windows, WebOs>;
 
-pub(crate) type Companion = recovery::Companion<Windows, WebOs>;
-
-impl Companion {
-    pub(crate) fn new(path: PathBuf) -> Self {
-        Self::with(path, Windows, WebOs { certificate: None })
+impl Dialer {
+    pub(crate) fn new(tvs: Tvs) -> Self {
+        Self::with(tvs, Windows, WebOs::default())
     }
 }
 
+/// Connects to a paired TV.
+#[derive(Default)]
 pub(crate) struct WebOs {
-    // Pin the paired TV's DER across all addresses for this process.
-    certificate: Option<Vec<u8>>,
+    // Each pairing keeps the certificate it was first seen with in this process, at
+    // whatever address.
+    certificates: HashMap<String, Vec<u8>>,
 }
 
 impl WebOs {
-    fn check_pin(&self, cert: &[u8]) -> Result<(), Failure> {
-        if self.certificate.as_ref().is_some_and(|pin| pin != cert) {
-            return Err(Failure::Unavailable);
+    fn check_pin(&mut self, key: &str, cert: Vec<u8>) -> Result<(), Failure> {
+        match self.certificates.get(key) {
+            Some(pin) if *pin != cert => Err(Failure::Unavailable),
+            Some(_) => Ok(()),
+            None => {
+                self.certificates.insert(key.to_owned(), cert);
+                Ok(())
+            }
         }
-        Ok(())
     }
 }
 
 impl Direct for WebOs {
-    type Session = Session<Socket>;
-
-    fn open(
-        &mut self,
-        device: &Pairing,
-        deadline: Instant,
-    ) -> Result<Option<Self::Session>, Failure> {
-        let Ok((handshake, cert)) = Socket::handshake(device, deadline) else {
-            return Ok(None);
-        };
-        self.check_pin(&cert)?;
-        self.certificate = Some(cert);
-        let Ok(socket) = Socket::upgrade(handshake) else {
-            return Ok(None);
-        };
-        Ok(Session::register(socket, &device.key, deadline).ok())
+    fn open(&mut self, device: &Pairing, deadline: Instant) -> Result<Box<dyn Tv>, Failure> {
+        let (handshake, cert) = Socket::handshake(device.ip, deadline)?;
+        self.check_pin(&device.key, cert)?;
+        let socket = Socket::upgrade(handshake)?;
+        Ok(Box::new(Session::register(socket, &device.key, deadline)?))
     }
+}
 
-    fn check_peer(&self, device: &Pairing, deadline: Instant) -> Result<(), Failure> {
-        // A CLI-only move still requires a fresh MAC and a live webOS port.
-        // If we have seen its certificate, verify that too, without logging in.
-        if self.certificate.is_some() {
-            let (_handshake, cert) = Socket::handshake(device, deadline)?;
-            return self.check_pin(&cert);
-        }
-        let timeout = deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() {
-            return Err(Failure::Timeout);
-        }
-        TcpStream::connect_timeout(&SocketAddr::from((device.ip, 3001)), timeout)
-            .map(drop)
-            .map_err(|_| Failure::Unavailable)
+/// Connects to a TV that is not paired yet.
+#[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
+pub(crate) struct Unpaired;
+
+impl Dial for Unpaired {
+    fn dial(&self, ip: Ipv4Addr, deadline: Instant) -> Result<(Box<dyn Wire>, Stop), Failure> {
+        let (handshake, _) = Socket::handshake(ip, deadline)?;
+        let socket = Socket::upgrade(handshake)?;
+        let timer = socket.timer.clone().ok_or(Failure::Unavailable)?;
+        let stop = move || {
+            let _ = timer.send(Timer::Stop);
+        };
+        Ok((Box::new(socket), Box::new(stop)))
     }
 }
 
@@ -171,8 +143,17 @@ pub(crate) struct Socket {
     ws: Handle,
     _connection: Handle,
     _session: Handle,
-    timer: Option<Sender<Option<Instant>>>,
+    timer: Option<Sender<Timer>>,
     watchdog: Option<JoinHandle<()>>,
+}
+
+enum Timer {
+    Until(Instant),
+    Idle,
+    // Close now, whatever is still waiting.
+    Stop,
+    // The socket is going away.
+    End,
 }
 
 struct Handshake {
@@ -182,13 +163,8 @@ struct Handshake {
 }
 
 impl Socket {
-    fn handshake(device: &Pairing, deadline: Instant) -> Result<(Handshake, Vec<u8>), Failure> {
-        let name: Vec<_> = device
-            .ip
-            .to_string()
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
+    fn handshake(ip: Ipv4Addr, deadline: Instant) -> Result<(Handshake, Vec<u8>), Failure> {
+        let name: Vec<_> = ip.to_string().encode_utf16().chain(Some(0)).collect();
         let timeout = deadline
             .saturating_duration_since(Instant::now())
             .as_millis()
@@ -224,7 +200,7 @@ impl Socket {
                 WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
             )?;
             request.option(WINHTTP_OPTION_CONNECT_RETRIES, 1)?;
-            // Limited to the private IPv4 + MAC matched above. webOS uses a
+            // Limited to a private IPv4 address whose MAC was just checked. webOS uses a
             // local issuer and does not issue certificates for DHCP addresses.
             request.option(
                 WINHTTP_OPTION_SECURITY_FLAGS,
@@ -260,29 +236,30 @@ impl Socket {
         let ws = Handle::new(unsafe { WinHttpWebSocketCompleteUpgrade(request.0, 0) })?;
         drop(request);
         ws.option(WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT, 250)?;
-        let (timer, rx) = mpsc::channel::<Option<Instant>>();
+        let (timer, rx) = mpsc::channel();
         let address = ws.0 as usize;
         // WinHTTP request timeouts do not bound an upgraded socket's receive.
         // One sleeping watchdog per connection cancels a stuck receive.
         let watchdog = thread::Builder::new()
             .spawn(move || {
+                // SAFETY: Drop joins this thread before releasing ws.
+                // WebSocketClose cancels a pending blocking receive.
+                let close = || unsafe {
+                    WinHttpWebSocketClose(address as _, 1000, null(), 0);
+                };
                 while let Ok(next) = rx.recv() {
-                    let Some(mut due) = next else {
-                        continue;
+                    let mut due = match next {
+                        Timer::Until(due) => due,
+                        Timer::Idle => continue,
+                        Timer::Stop => return close(),
+                        Timer::End => return,
                     };
                     loop {
                         match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                            Ok(Some(new)) => due = new,
-                            Ok(None) => break,
-                            Err(RecvTimeoutError::Disconnected) => return,
-                            Err(RecvTimeoutError::Timeout) => {
-                                // SAFETY: Drop joins this thread before releasing ws.
-                                // WebSocketClose cancels a pending blocking receive.
-                                unsafe {
-                                    WinHttpWebSocketClose(address as _, 1000, null(), 0);
-                                }
-                                return;
-                            }
+                            Ok(Timer::Until(new)) => due = new,
+                            Ok(Timer::Idle) => break,
+                            Ok(Timer::Stop) | Err(RecvTimeoutError::Timeout) => return close(),
+                            Ok(Timer::End) | Err(RecvTimeoutError::Disconnected) => return,
                         }
                     }
                 }
@@ -306,9 +283,11 @@ impl Socket {
             return Err(Failure::Timeout);
         }
         let timer = self.timer.as_ref().ok_or(Failure::Unavailable)?;
-        timer.send(Some(deadline)).map_err(|_| Failure::Timeout)?;
+        timer
+            .send(Timer::Until(deadline))
+            .map_err(|_| Failure::Timeout)?;
         let result = f();
-        if timer.send(None).is_err() || Instant::now() >= deadline {
+        if timer.send(Timer::Idle).is_err() || Instant::now() >= deadline {
             Err(Failure::Timeout)
         } else {
             result
@@ -318,7 +297,10 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        self.timer.take();
+        // Whoever can stop this connection may still hold a sender.
+        if let Some(timer) = self.timer.take() {
+            let _ = timer.send(Timer::End);
+        }
         if let Some(watchdog) = self.watchdog.take() {
             let _ = watchdog.join();
         }
@@ -380,24 +362,4 @@ impl Wire for Socket {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::backend::Connector;
-    use std::time::Duration;
-
-    #[test]
-    #[ignore = "requires a paired, powered-on Device1 on this LAN"]
-    fn direct_read_only() {
-        let mut connector = Companion::new(config_path().expect("Companion folder unavailable"));
-        connector.read_only = true;
-        let deadline = || Instant::now() + Duration::from_secs(5);
-        let mut session = connector
-            .connect(deadline())
-            .expect("device identity conflict")
-            .expect("direct session unavailable");
-        session.read(deadline()).expect("initial read");
-        session.model(deadline()).expect("model lookup");
-        session.read(deadline()).expect("repeat read");
-        assert!(!connector.changed());
-    }
-}
+mod tests;

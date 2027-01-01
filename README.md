@@ -5,13 +5,23 @@
 
 LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and hotkeys, then checks the level the TV reports. That is all it does today. For what might come next, see the [tentative ideas](IDEAS.md).
 
-**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** LGKeys adapts parts of that project and needs it installed and paired with your TV. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
+**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** Parts of LGKeys are adapted from its code. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
+
+## Install and uninstall
+
+There is no published installer yet. When there is, it will be a normal setup wizard that needs no administrator rights:
+
+- You choose where LGKeys is installed and where it saves its settings.
+- You can add [LGTV Companion](https://github.com/JPersson77/LGTVCompanion), which is off by default. It turns the TV on and off with the PC, and lets LGKeys control older TVs that have no encrypted connection. Setup uses its official winget package, and Windows asks for administrator approval for that part only.
+- LGKeys and LGTV Companion are separate entries under **Installed apps** in Windows Settings. Removing LGKeys asks whether to delete your settings and saved TVs too, and keeps them unless you say yes. It never touches LGTV Companion.
+
+For a silent install, run the setup file with `/VERYSILENT /SUPPRESSMSGBOXES`. Add `/DIR="path"` or `/SETTINGSDIR="path"` to choose the folders, `/TASKS=startup` to start LGKeys at sign-in, and `/INSTALLCOMPANION` to add LGTV Companion.
 
 Unfinished work happens on the [`dev` branch](https://github.com/Mitsukiyukiii/LGKeys/tree/dev) and may not work.
 
 ## Use
 
-Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
+Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
 - Drag the slider, or click a shade. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
 - **Advanced** lists what is planned. None of it works yet.
@@ -36,15 +46,16 @@ LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the 
 
 ## TV connection
 
-LGKeys uses the existing Device1 pairing and one encrypted WebSocket for OLED pixel brightness (`picture.backlight`), verification and the model label. No separate pairing step or External API option is needed.
+LGKeys finds TVs on your Ethernet and Wi-Fi networks and pairs with them itself, once you accept it on the TV. **The window for that is still being built.** Until then it uses TVs that are already paired in LGTV Companion. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV that is in both places shows once, with LGKeys' own pairing.
 
-Direct mode requires Companion's encrypted connection setting, a private IPv4 address and a matching TV MAC on the same Ethernet or Wi-Fi subnet. Use this on a trusted home network. LGKeys remembers the TV certificate for the life of the process.
+- **Where pairings are kept:** `%LOCALAPPDATA%\LGKeys\TVs.json`. Windows encrypts the keys for your account, so another account or PC has to pair again. They are never part of the settings file.
+- **If the address changes:** LGKeys looks for the TV by its hardware address (MAC) on every connected network, and remembers where it found it. It sends the pairing key only to an address with that hardware. The TV has to be on the same local network as the PC.
+- **If the TV forgets LGKeys:** LGKeys says to pair again and does not send the old key a second time, because that would bring up a question on the TV.
+- **Several PCs:** each one has its own pairing. The last change wins, and an open window shows a change made elsewhere within a few seconds.
+- **Changes are never repeated by themselves.** If the connection drops during one, LGKeys connects again and reads the level before offering **Retry**.
+- **Older TVs** without an encrypted connection work only through LGTV Companion's own tool, and only the ones added there.
 
-If the router changes the address, LGKeys checks the saved address and any matching entries in Windows' local neighbor table when it connects or needs the CLI. If none answers promptly, it also searches the local network for webOS TVs, sending the request twice because Wi-Fi can drop it. It checks the actual hardware address before using a candidate, and allows about three seconds because a TV on Wi-Fi can miss the first check. An ambiguous device, changed certificate or unverified move stops the operation. If the TV is asleep or unreachable, wake it and use **Settings → TV connection → Check now**.
-
-After verifying a move, LGKeys updates only `Device1.IP` in Companion's configuration so the next CLI process uses the same address. It checks for concurrent edits and keeps no second pairing file. If the file is locked or read-only, a verified direct session can still work, but the CLI cannot use a stale address. LGKeys does not restart Companion's service. Reopen any Companion settings window left open during a move before applying edits.
-
-If direct connection setup fails, LGKeys uses the CLI and tries a direct connection again on a later request after 15 seconds. After 30 seconds of inactivity it checks the socket before sending a change. If the connection fails during a write, LGKeys checks the level via the CLI before offering Retry. It never automatically repeats a possibly applied write. Only a matching TV readback verifies a change.
+Use this on a home network you trust. LGKeys accepts the TV's own certificate and remembers it until you exit.
 
 ## Build
 
@@ -57,7 +68,11 @@ Then run `cargo build --release --locked` and open `target\release\LGKeys.exe`.
 
 The executable is unsigned, so Windows Smart App Control may block it. It can also block the build itself.
 
-Run `cargo test --locked` for offline tests. On a Windows PC with the paired TV already on, `cargo test --locked -- --ignored --exact direct::tests::direct_read_only` checks two brightness reads and a model lookup on the same direct connection. It bypasses CLI fallback and does not change settings.
+Run `cargo test --locked` for offline tests. Three more tests need a real TV that is on. They use a temporary folder instead of your saved TVs:
+
+- `cargo test --locked -- --ignored --exact --nocapture direct::tests::live_read_only` searches, connects to a TV paired in LGTV Companion and reads its level and model.
+- `direct::tests::live_brightness_round_trip` makes three small brightness changes, checks each one and restores the level.
+- `direct::tests::live_pairing` makes the TV ask whether to accept LGKeys. Set `LGKEYS_TEST_DATA` to an empty folder first.
 
 ## License
 
