@@ -1,15 +1,110 @@
 //! WinHTTP owns TLS, the WebSocket upgrade, frame validation and ping replies.
 //! All TV I/O is performed off the window thread.
 use crate::{
-    companion::{Pairing, Source},
+    add::{Dial, Stop},
+    backend::Tv,
     lan::Windows,
     recovery::{self, Direct},
+    tvs::{Pairing, Tvs},
     webos::{Session, Wire},
     Failure,
 };
 use std::{
+    collections::HashMap,
     ffi::c_void,
-    net::{SocketAddr, TcpStream},
+    net::Ipv4Addr,}s or die 1;
+s{impl Dialer {.*?(?=struct Handle)}{impl Dialer {
+    pub(crate) fn new(tvs: Tvs) -> Self {
+        Self::with(tvs, Windows, WebOs::default())
+    }
+}
+
+/// Connects to a paired TV.
+#[derive(Default)]
+pub(crate) struct WebOs {
+    // Each pairing keeps the certificate it was first seen with in this process, at
+    // whatever address.
+    certificates: HashMap<String, Vec<u8>>,
+}
+
+impl WebOs {
+    fn check_pin(&mut self, key: &str, cert: Vec<u8>) -> Result<(), Failure> {
+        match self.certificates.get(key) {
+            Some(pin) if *pin != cert => Err(Failure::Unavailable),
+            Some(_) => Ok(()),
+            None => {
+                self.certificates.insert(key.to_owned(), cert);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Direct for WebOs {
+    fn open(&mut self, device: &Pairing, deadline: Instant) -> Result<Box<dyn Tv>, Failure> {
+        let (handshake, cert) = Socket::handshake(device.ip, deadline)?;
+        self.check_pin(&device.key, cert)?;
+        let socket = Socket::upgrade(handshake)?;
+        Ok(Box::new(Session::register(socket, &device.key, deadline)?))
+    }
+}
+
+/// Connects to a TV that is not paired yet.
+pub(crate) struct Unpaired;
+
+impl Dial for Unpaired {
+    fn dial(&self, ip: Ipv4Addr, deadline: Instant) -> Result<(Box<dyn Wire>, Stop), Failure> {
+        let (handshake, _) = Socket::handshake(ip, deadline)?;
+        let socket = Socket::upgrade(handshake)?;
+        let timer = socket.timer.clone().ok_or(Failure::Unavailable)?;
+        let stop = move || {
+            let _ = timer.send(Timer::Stop);
+        };
+        Ok((Box::new(socket), Box::new(stop)))
+    }
+}
+
+}s or die 2;
+s{timer: Option<Sender<Option<Instant>>>}{timer: Option<Sender<Timer>>} or die 3;
+s{struct Handshake {}{enum Timer {
+    Until(Instant),
+    Idle,
+    // Close now, whatever is still waiting.
+    Stop,
+    // The socket is going away.
+    End,
+}
+
+struct Handshake {} or die 4;
+s{fn handshake(device: &Pairing, deadline: Instant)}{fn handshake(ip: Ipv4Addr, deadline: Instant)} or die 5;
+s{let name: Vec<_> = device
+.*?.collect();}{let name: Vec<_> = ip.to_string().encode_utf16().chain(Some(0)).collect();}s or die 6;
+s{// Limited to the private IPv4 + MAC matched above.}{// Limited to a private IPv4 address whose MAC was just checked.} or die 7;
+s{let (timer, rx) = mpsc::channel::<Option<Instant>>();}{let (timer, rx) = mpsc::channel();} or die 8;
+s{                while let Ok(next) = rx.recv() {.*?
+                }
+            })}{                // SAFETY: Drop joins this thread before releasing ws.
+                // WebSocketClose cancels a pending blocking receive.
+                let close = || unsafe {
+                    WinHttpWebSocketClose(address as _, 1000, null(), 0);
+                };
+                while let Ok(next) = rx.recv() {
+                    let mut due = match next {
+                        Timer::Until(due) => due,
+                        Timer::Idle => continue,
+                        Timer::Stop => return close(),
+                        Timer::End => return,
+                    };
+                    loop {
+                        match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                            Ok(Timer::Until(new)) => due = new,
+                            Ok(Timer::Idle) => break,
+                            Ok(Timer::Stop) | Err(RecvTimeoutError::Timeout) => return close(),
+                            Ok(Timer::End) | Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                }
+            })
     ptr::{null, null_mut},
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
@@ -279,9 +374,9 @@ impl Socket {
             return Err(Failure::Timeout);
         }
         let timer = self.timer.as_ref().ok_or(Failure::Unavailable)?;
-        timer.send(Some(deadline)).map_err(|_| Failure::Timeout)?;
+        timer.send(Timer::Until(deadline)).map_err(|_| Failure::Timeout)?;
         let result = f();
-        if timer.send(None).is_err() || Instant::now() >= deadline {
+        if timer.send(Timer::Idle).is_err() || Instant::now() >= deadline {
             Err(Failure::Timeout)
         } else {
             result
@@ -291,7 +386,10 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        self.timer.take();
+        // Whoever could stop this connection may still hold a sender.
+        if let Some(timer) = self.timer.take() {
+            let _ = timer.send(Timer::End);
+        }
         if let Some(watchdog) = self.watchdog.take() {
             let _ = watchdog.join();
         }
@@ -353,95 +451,4 @@ impl Wire for Socket {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        backend::{Connector, Tv},
-        companion::Cli,
-    };
-    use std::time::Duration;
-
-    fn deadline() -> Instant {
-        Instant::now() + Duration::from_secs(5)
-    }
-
-    fn live() -> (Dialer, Cli) {
-        let source = Source::standard().expect("Companion folder unavailable");
-        let cli = source.cli();
-        let mut connector = Dialer::new(source);
-        connector.read_only = true;
-        (connector, cli)
-    }
-
-    #[test]
-    #[ignore = "requires a paired, powered-on Device1 on this LAN"]
-    fn direct_read_only() {
-        let (mut connector, _) = live();
-        let mut session = connector
-            .connect(deadline())
-            .expect("device identity conflict")
-            .expect("direct session unavailable");
-        session.read(deadline()).expect("initial read");
-        session.model(deadline()).expect("model lookup");
-        session.read(deadline()).expect("repeat read");
-        assert!(!connector.changed());
-    }
-
-    // Returns what the TV reports once it matches, or its last answer.
-    fn settle(tv: &mut dyn Tv, want: u8) -> u8 {
-        let mut level = tv.read(deadline()).expect("readback");
-        for _ in 0..8 {
-            if level == want {
-                break;
-            }
-            thread::sleep(Duration::from_millis(250));
-            level = tv.read(deadline()).expect("readback");
-        }
-        level
-    }
-
-    #[test]
-    #[ignore = "changes the OLED brightness of a paired, powered-on Device1, then restores it"]
-    fn brightness_round_trip() {
-        let (mut connector, mut cli) = live();
-        let mut tv = connector
-            .connect(deadline())
-            .expect("device identity conflict")
-            .expect("direct session unavailable");
-        let original = tv.read(deadline()).expect("initial read");
-        println!("original {original}");
-        // Something else may be using the TV, so start only from a steady level.
-        for _ in 0..3 {
-            thread::sleep(Duration::from_secs(2));
-            assert_eq!(tv.read(deadline()), Ok(original), "the level is moving");
-        }
-        let step = |by: u8| if original <= 90 { original + by } else { original - by };
-        let mut last = original;
-        for (target, by_cli) in [(step(3), false), (step(6), false), (step(1), true)] {
-            let before = tv.read(deadline()).expect("read before a change");
-            assert_eq!(before, last, "changed by something else, left alone");
-            let sent = if by_cli {
-                cli.set(target, deadline())
-            } else {
-                Tv::set(&mut tv, target, deadline())
-            };
-            let level = settle(&mut tv, target);
-            let route = if by_cli { "LGTVcli" } else { "direct" };
-            println!("set {target} by {route}: {sent:?}, TV reports {level}");
-            if level != target {
-                println!("stopping early");
-                last = level;
-                break;
-            }
-            last = target;
-        }
-        let before = tv.read(deadline()).expect("read before restoring");
-        assert_eq!(before, last, "changed by something else, left alone");
-        Tv::set(&mut tv, original, deadline()).expect("restore");
-        let direct = settle(&mut tv, original);
-        let fallback = cli.read(deadline());
-        println!("restored: TV reports {direct} directly and {fallback:?} through LGTVcli");
-        assert_eq!((direct, fallback), (original, Ok(original)));
-        assert_ne!(last, original, "no change reached the TV");
-    }
-}
+mod tests;

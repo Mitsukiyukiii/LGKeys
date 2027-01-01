@@ -1,7 +1,9 @@
 //! One paired SSAP session. Only the worker owns the wire and issues requests.
-use crate::{parse_level, parse_model, Failure};
+use crate::{parse_level, parse_model, tvs::valid_key, Failure};
 use json::{object, JsonValue};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const REGISTER: &str = "register_0";
 
 pub(crate) trait Wire {
     fn send(&mut self, text: String, deadline: Instant) -> Result<(), Failure>;
@@ -13,31 +15,120 @@ pub(crate) struct Session<W> {
     sequence: u64,
 }
 
-impl<W: Wire> Session<W> {
-    pub(crate) fn register(wire: W, key: &str, deadline: Instant) -> Result<Self, Failure> {
-        if key.trim().is_empty() {
-            return Err(Failure::Unavailable);
+/// How asking for a pairing ended, when not with a key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PairError {
+    Declined,
+    TimedOut,
+    /// Turned down without asking anyone.
+    Refused,
+    /// The TV did not answer, or answered something else.
+    Failed,
+}
+
+fn registration(key: Option<&str>) -> Result<String, Failure> {
+    let manifest = json::parse(include_str!("../third_party/LGTVCompanion/manifest.json"))
+        .map_err(|_| Failure::Unavailable)?;
+    let mut message = object! {
+        "type": "register",
+        "id": REGISTER,
+        "payload": {"forcePairing": false, "pairingType": "PROMPT", "manifest": manifest}
+    };
+    if let Some(key) = key {
+        message["payload"]["client-key"] = key.into();
+    }
+    Ok(message.dump())
+}
+
+fn answer(wire: &mut dyn Wire, id: &str, deadline: Instant) -> Result<JsonValue, Failure> {
+    while Instant::now() < deadline {
+        let raw = wire.receive(deadline)?;
+        let reply = json::parse(&raw).map_err(|_| Failure::Readback)?;
+        if reply["id"].as_str() == Some(id) {
+            return Ok(reply);
         }
-        let manifest = json::parse(include_str!("../third_party/LGTVCompanion/manifest.json"))
-            .map_err(|_| Failure::Unavailable)?;
-        let mut session = Self { wire, sequence: 0 };
-        let registration = object! {
-            "type": "register",
-            "payload": {
-                "forcePairing": false, "pairingType": "PROMPT",
-                "client-key": key, "manifest": manifest
+    }
+    Err(Failure::Timeout)
+}
+
+/// Asks the person in front of the TV to accept LGKeys. Only for when they chose to.
+pub(crate) fn pair(
+    wire: &mut dyn Wire,
+    prompted: impl FnOnce(),
+    deadline: Instant,
+) -> Result<String, PairError> {
+    // The TV gives up after about two minutes, with the same error as a refusal.
+    const GAVE_UP: Duration = Duration::from_secs(110);
+    let failed = |e| match e {
+        Failure::Timeout => PairError::TimedOut,
+        _ => PairError::Failed,
+    };
+    let message = registration(None).map_err(failed)?;
+    wire.send(message, deadline).map_err(failed)?;
+    let mut prompted = Some(prompted);
+    let mut shown = None;
+    loop {
+        let reply = answer(wire, REGISTER, deadline).map_err(failed)?;
+        match (reply["type"].as_str(), shown) {
+            (Some("response"), _) if reply["payload"]["pairingType"] == "PROMPT" => {
+                shown.get_or_insert_with(Instant::now);
+                if let Some(tell) = prompted.take() {
+                    tell();
+                }
             }
-        };
-        // Never retry without the existing key or accept a new pairing prompt.
-        session.exchange("register_0", registration, "registered", deadline)?;
-        Ok(session)
+            (Some("registered"), _) => {
+                let key = reply["payload"]["client-key"].as_str();
+                return key
+                    .filter(|key| valid_key(key))
+                    .map(str::to_owned)
+                    .ok_or(PairError::Failed);
+            }
+            (Some("error"), Some(at)) if at.elapsed() < GAVE_UP => {
+                return Err(PairError::Declined)
+            }
+            (Some("error"), Some(_)) => return Err(PairError::TimedOut),
+            (Some("error"), None) => return Err(PairError::Refused),
+            _ => return Err(PairError::Failed),
+        }
+    }
+}
+
+// What the TV says about a key it no longer knows. Newer firmware can also turn down
+// the whole app, which pairing again would not change.
+fn key_refused(reply: &JsonValue) -> bool {
+    match reply["type"].as_str() {
+        // It is asking for a new pairing, which the person did not start.
+        Some("response") => reply["payload"].has_key("pairingType"),
+        Some("error") => {
+            let error = reply["error"].as_str().unwrap_or_default();
+            (error.starts_with("401") || error.starts_with("403"))
+                && !error.to_ascii_lowercase().contains("blacklist")
+        }
+        _ => false,
+    }
+}
+
+impl<W: Wire> Session<W> {
+    pub(crate) fn register(mut wire: W, key: &str, deadline: Instant) -> Result<Self, Failure> {
+        if !valid_key(key) {
+            return Err(Failure::PairAgain);
+        }
+        wire.send(registration(Some(key))?, deadline)?;
+        let reply = answer(&mut wire, REGISTER, deadline)?;
+        if reply["type"] == "registered" && !reply.has_key("error") {
+            return Ok(Self { wire, sequence: 0 });
+        }
+        Err(if key_refused(&reply) {
+            Failure::PairAgain
+        } else {
+            Failure::Unavailable
+        })
     }
 
     fn exchange(
         &mut self,
         id: &str,
         mut message: JsonValue,
-        expected: &str,
         deadline: Instant,
     ) -> Result<JsonValue, Failure> {
         if Instant::now() >= deadline {
@@ -45,26 +136,17 @@ impl<W: Wire> Session<W> {
         }
         message["id"] = id.into();
         self.wire.send(message.dump(), deadline)?;
-        drop(message);
-        while Instant::now() < deadline {
-            let raw = self.wire.receive(deadline)?;
-            let mut reply = json::parse(&raw).map_err(|_| Failure::Readback)?;
-            if reply["id"].as_str() != Some(id) {
-                continue;
-            }
-            if reply["type"].as_str() != Some(expected) || reply.has_key("error") {
-                return Err(Failure::Unavailable);
-            }
-            let payload = reply["payload"].take();
-            if !payload.is_object()
-                || (payload.has_key("returnValue")
-                    && payload["returnValue"].as_bool() != Some(true))
-            {
-                return Err(Failure::Readback);
-            }
-            return Ok(payload);
+        let mut reply = answer(&mut self.wire, id, deadline)?;
+        if reply["type"] != "response" || reply.has_key("error") {
+            return Err(Failure::Unavailable);
         }
-        Err(Failure::Timeout)
+        let payload = reply["payload"].take();
+        if !payload.is_object()
+            || (payload.has_key("returnValue") && payload["returnValue"].as_bool() != Some(true))
+        {
+            return Err(Failure::Readback);
+        }
+        Ok(payload)
     }
 
     fn request(
@@ -79,7 +161,7 @@ impl<W: Wire> Session<W> {
         if !payload.is_null() {
             message["payload"] = payload;
         }
-        self.exchange(&id, message, "response", deadline)
+        self.exchange(&id, message, deadline)
     }
 
     pub(crate) fn read(&mut self, deadline: Instant) -> Result<u8, Failure> {
@@ -138,7 +220,7 @@ impl<W: Wire> Session<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::VecDeque, time::Duration};
+    use std::collections::VecDeque;
 
     #[derive(Default)]
     struct Mock {
@@ -157,6 +239,16 @@ mod tests {
     }
 
     impl Mock {
+        fn saying(replies: impl IntoIterator<Item = JsonValue>) -> Self {
+            let replies = replies.into_iter().map(|mut reply| {
+                reply["id"] = REGISTER.into();
+                reply.dump()
+            });
+            Self {
+                sent: Vec::new(),
+                replies: replies.collect(),
+            }
+        }
         fn reply(&mut self, id: u64, payload: JsonValue) {
             self.replies.push_back(
                 object! {"type":"response", "id":format!("lgkeys_{id}"), "payload":payload}.dump(),
@@ -176,19 +268,72 @@ mod tests {
     }
 
     #[test]
-    fn requires_existing_registration() {
-        assert!(matches!(
-            Session::register(Mock::default(), " ", deadline()),
-            Err(Failure::Unavailable)
-        ));
-        let mut wire = Mock::default();
-        wire.replies.push_back(
-            object! {"id":"register_0","type":"response","payload":{"pairingType":"PROMPT"}}.dump(),
+    fn a_key_the_tv_does_not_know_is_told_from_other_problems() {
+        assert_eq!(
+            Session::register(Mock::default(), " ", deadline()).err(),
+            Some(Failure::PairAgain)
         );
-        assert!(matches!(
-            Session::register(wire, "synthetic", deadline()),
-            Err(Failure::Unavailable)
-        ));
+        for (reply, problem) in [
+            (
+                object! {"type":"response","payload":{"pairingType":"PROMPT","returnValue":true}},
+                Failure::PairAgain,
+            ),
+            (
+                object! {"type":"error","error":"401 client-key does not exist"},
+                Failure::PairAgain,
+            ),
+            (
+                object! {"type":"error","error":"403 Pairing rejected: blacklisted certificate detected"},
+                Failure::Unavailable,
+            ),
+            (
+                object! {"type":"error","error":"500 internal"},
+                Failure::Unavailable,
+            ),
+        ] {
+            let result = Session::register(Mock::saying([reply]), "synthetic", deadline());
+            assert_eq!(result.err(), Some(problem));
+        }
+    }
+
+    fn asking(replies: impl IntoIterator<Item = JsonValue>) -> (Result<String, PairError>, usize) {
+        let mut wire = Mock::saying(replies);
+        let mut prompts = 0;
+        let result = pair(&mut wire, || prompts += 1, deadline());
+        // One question, without a key, whatever the answer is.
+        assert_eq!(wire.sent.len(), 1);
+        assert_eq!(wire.sent[0]["type"], "register");
+        assert_eq!(wire.sent[0]["payload"]["forcePairing"], false);
+        assert!(!wire.sent[0]["payload"].has_key("client-key"));
+        (result, prompts)
+    }
+
+    #[test]
+    fn pairing_reports_every_answer() {
+        let prompt =
+            || object! {"type":"response","payload":{"pairingType":"PROMPT","returnValue":true}};
+        let accepted = |key: &str| object! {"type":"registered","payload":{"client-key":key}};
+        let declined = object! {"type":"error","error":"403 cancelled","payload":{}};
+        assert_eq!(asking([prompt(), accepted("new")]), (Ok("new".into()), 1));
+        assert_eq!(
+            asking([prompt(), prompt(), accepted("new")]),
+            (Ok("new".into()), 1)
+        );
+        assert_eq!(asking([accepted("new")]), (Ok("new".into()), 0));
+        assert_eq!(
+            asking([prompt(), declined.clone()]),
+            (Err(PairError::Declined), 1)
+        );
+        assert_eq!(asking([declined]), (Err(PairError::Refused), 0));
+        assert_eq!(asking([prompt()]), (Err(PairError::TimedOut), 1));
+        for key in ["", "has space", "line\n"] {
+            assert_eq!(
+                asking([prompt(), accepted(key)]),
+                (Err(PairError::Failed), 1)
+            );
+        }
+        let pin = object! {"type":"response","payload":{"pairingType":"PIN"}};
+        assert_eq!(asking([pin]), (Err(PairError::Failed), 0));
     }
 
     #[test]

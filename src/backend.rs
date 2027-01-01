@@ -13,6 +13,10 @@ pub(crate) trait Tv {
     fn disconnect(&mut self) -> bool {
         false
     }
+    // False for a tool that connects again on every call.
+    fn stays_open(&self) -> bool {
+        true
+    }
 }
 
 impl<W: webos::Wire> Tv for webos::Session<W> {
@@ -28,13 +32,8 @@ impl<W: webos::Wire> Tv for webos::Session<W> {
 }
 
 pub(crate) trait Connector {
-    type Session: Tv;
-    // None allows CLI fallback. An identity conflict must stop both routes.
-    fn connect(&mut self, deadline: Instant) -> Result<Option<Self::Session>, Failure>;
-    // Called even during cooldown and after an in-flight socket failure.
-    fn before_cli(&mut self, _deadline: Instant) -> Result<(), Failure> {
-        Ok(())
-    }
+    fn connect(&mut self, deadline: Instant) -> Result<Box<dyn Tv>, Failure>;
+    // The saved details differ from the ones that were used to connect.
     fn changed(&self) -> bool {
         false
     }
@@ -44,50 +43,64 @@ pub(crate) trait Connector {
     }
 }
 
-pub(crate) struct Backend<D: Connector, C> {
+pub(crate) struct Backend<D> {
     dial: D,
-    direct: Option<D::Session>,
-    cli: C,
-    retry_at: Instant,
+    session: Option<Box<dyn Tv>>,
     last_used: Instant,
 }
 
-impl<D: Connector, C: Tv> Backend<D, C> {
-    pub(crate) fn new(dial: D, cli: C) -> Self {
-        let now = Instant::now();
+fn limit(tv: &dyn Tv, deadline: Instant) -> Instant {
+    if tv.stays_open() {
+        deadline.min(Instant::now() + Duration::from_secs(3))
+    } else {
+        deadline
+    }
+}
+
+impl<D: Connector> Backend<D> {
+    pub(crate) fn new(dial: D) -> Self {
         Self {
             dial,
-            direct: None,
-            cli,
-            retry_at: now,
-            last_used: now,
+            session: None,
+            last_used: Instant::now(),
         }
     }
 
-    fn fallback(&mut self) {
-        self.direct = None;
-        self.retry_at = Instant::now() + Duration::from_secs(15);
-    }
-
-    fn prepare(&mut self, deadline: Instant) -> Result<(), Failure> {
+    fn prepare(&mut self, deadline: Instant) -> Result<&mut dyn Tv, Failure> {
         let now = Instant::now();
         if now >= deadline {
             return Err(Failure::Timeout);
         }
         if self.dial.changed() {
-            self.direct = None;
-            self.retry_at = now;
+            self.session = None;
         }
-        if self.direct.is_none() && now >= self.retry_at {
-            self.direct = self
+        if self.session.is_none() {
+            let session = self
                 .dial
-                .connect(deadline.min(now + Duration::from_secs(5)))?;
-            if self.direct.is_none() {
-                self.fallback();
-            }
+                .connect(deadline.min(now + Duration::from_secs(6)))?;
+            self.session = Some(session);
             self.last_used = Instant::now();
         }
-        Ok(())
+        match &mut self.session {
+            Some(session) => Ok(session.as_mut()),
+            None => Err(Failure::Unavailable),
+        }
+    }
+
+    fn attempt<T>(
+        &mut self,
+        deadline: Instant,
+        op: &impl Fn(&mut dyn Tv, Instant) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let tv = self.prepare(deadline)?;
+        let end = limit(tv, deadline);
+        let result = op(tv, end);
+        if result.is_ok() {
+            self.last_used = Instant::now();
+        } else {
+            self.session = None;
+        }
+        result
     }
 
     fn query<T>(
@@ -95,21 +108,17 @@ impl<D: Connector, C: Tv> Backend<D, C> {
         deadline: Instant,
         op: impl Fn(&mut dyn Tv, Instant) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        self.prepare(deadline)?;
-        if let Some(session) = &mut self.direct {
-            let limit = deadline.min(Instant::now() + Duration::from_secs(3));
-            if let Ok(value) = op(session, limit) {
-                self.last_used = Instant::now();
-                return Ok(value);
-            }
-            self.fallback();
+        let reused = self.session.is_some() && !self.dial.changed();
+        let first = self.attempt(deadline, &op);
+        if first.is_ok() || !reused {
+            return first;
         }
-        self.dial.before_cli(deadline)?;
-        op(&mut self.cli, deadline)
+        // The open connection may have gone stale.
+        self.attempt(deadline, &op)
     }
 }
 
-impl<D: Connector, C: Tv> Tv for Backend<D, C> {
+impl<D: Connector> Tv for Backend<D> {
     fn read(&mut self, deadline: Instant) -> Result<u8, Failure> {
         self.query(deadline, |tv, d| tv.read(d))
     }
@@ -117,44 +126,41 @@ impl<D: Connector, C: Tv> Tv for Backend<D, C> {
         self.query(deadline, |tv, d| tv.model(d))
     }
     fn disconnect(&mut self) -> bool {
-        self.direct = None;
-        self.retry_at = Instant::now();
+        self.session = None;
         self.dial.switch()
     }
     fn set(&mut self, target: u8, deadline: Instant) -> Result<(), Failure> {
         if target > 100 {
             return Err(Failure::Range);
         }
-        self.prepare(deadline)?;
         // A stale socket can accept a send locally. Check it before a write after idle.
-        if self.last_used.elapsed() >= Duration::from_secs(30) {
-            if let Some(session) = &mut self.direct {
-                if session
-                    .read(deadline.min(Instant::now() + Duration::from_secs(2)))
-                    .is_err()
-                {
-                    self.fallback();
-                }
+        let idle = self.last_used.elapsed() >= Duration::from_secs(30);
+        let tv = self.prepare(deadline)?;
+        if idle && tv.stays_open() {
+            let soon = deadline.min(Instant::now() + Duration::from_secs(2));
+            if tv.read(soon).is_err() {
+                self.session = None;
             }
         }
-        let Some(session) = &mut self.direct else {
-            self.dial.before_cli(deadline)?;
-            return self.cli.set(target, deadline);
-        };
+        let tv = self.prepare(deadline)?;
         if Instant::now() >= deadline {
             return Err(Failure::Timeout);
         }
-        let result = session.set(
-            target,
-            deadline.min(Instant::now() + Duration::from_secs(3)),
-        );
-        if result.is_err() {
-            // The alert may already have taken effect. Enter verification via CLI,
-            // never repeat an uncertain write. A mismatch leaves Retry to the user.
-            self.fallback();
-        } else {
-            self.last_used = Instant::now();
+        let end = limit(tv, deadline);
+        match tv.set(target, end) {
+            Ok(()) => {
+                self.last_used = Instant::now();
+                Ok(())
+            }
+            // The tool never ran.
+            Err(e @ (Failure::Start | Failure::NoCompanion)) => Err(e),
+            Err(_) => {
+                // The change may already have taken effect. The caller reads it back
+                // over a new connection, and never repeats an uncertain write. A
+                // mismatch leaves Retry to the person.
+                self.session = None;
+                Ok(())
+            }
         }
-        Ok(())
     }
 }

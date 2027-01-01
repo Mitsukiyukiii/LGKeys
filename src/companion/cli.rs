@@ -1,6 +1,4 @@
-//! LGTVcli.exe, the fallback when LGKeys cannot reach the TV itself. It reads
-//! Companion's settings on every launch.
-use super::DEVICE;
+//! LGTVcli.exe, which reads Companion's settings on every launch.
 use crate::{backend::Tv, parse_level, parse_model, Failure};
 use std::{
     path::PathBuf,
@@ -15,7 +13,11 @@ enum Action {
     Model,
 }
 
-pub(crate) struct Cli(pub PathBuf);
+pub(super) struct Cli {
+    pub exe: PathBuf,
+    // Such as Device1.
+    pub device: String,
+}
 
 impl Tv for Cli {
     fn read(&mut self, deadline: Instant) -> Result<u8, Failure> {
@@ -27,6 +29,9 @@ impl Tv for Cli {
     fn model(&mut self, deadline: Instant) -> Result<String, Failure> {
         parse_model(&self.run(Action::Model, deadline)?).ok_or(Failure::Readback)
     }
+    fn stays_open(&self) -> bool {
+        false
+    }
 }
 
 impl Cli {
@@ -34,7 +39,7 @@ impl Cli {
         if Instant::now() >= deadline {
             return Err(Failure::Timeout);
         }
-        let mut cmd = Command::new(&self.0);
+        let mut cmd = Command::new(&self.exe);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -61,12 +66,11 @@ impl Cli {
                 cmd.args(["-ok", "modelName", "-request", "system/getSystemInfo"]);
             }
         }
-        let mut child = cmd.arg(DEVICE).spawn().map_err(|_| {
-            if self.0.is_file() {
+        let mut child = cmd.arg(&self.device).spawn().map_err(|_| {
+            if self.exe.is_file() {
                 Failure::Start
             } else {
-                // Companion was removed, so the TV had only the direct route.
-                Failure::Unavailable
+                Failure::NoCompanion
             }
         })?;
         let limit = deadline.min(Instant::now() + Duration::from_secs(6));

@@ -40,7 +40,7 @@ impl App {
             match (p.status, p.confirmed) {
                 (Status::Failed(_), _) => "LGKeys: TV not responding".to_string(),
                 (Status::Disconnected, _) => "LGKeys: disconnected".to_string(),
-                (_, Some(v)) => format!("LGKeys: OLED brightness {v}"),
+                (_, Some(v)) => format!("LGKeys: brightness {v}"),
                 _ => "LGKeys".to_string(),
             }
         };

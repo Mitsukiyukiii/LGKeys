@@ -1,5 +1,6 @@
 ﻿; Per-user installer. It needs no administrator access.
-; /DIR="path" and /SETTINGSDIR="path" choose the two folders.; Built by build-installer.ps1, which passes Version, Stage and OutDir.
+; /DIR="path" and /SETTINGSDIR="path" choose the two folders.
+; Built by build-installer.ps1, which passes Version, Stage and OutDir.
 [Setup]
 AppId={{F7A4944C-8782-41A7-97B2-02B660D28CAD}
 AppName=LGKeys

@@ -250,19 +250,13 @@ fn worker_coalesces_writes_and_waits_for_an_actual_match() {
 #[test]
 fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     let mut p = Panel::new();
-    assert_eq!(
-        (p.connection(), p.say()),
-        ("Connecting…", "Checking the TV…".into())
-    );
+    assert_eq!((p.connection(), p.say()), ("Connecting…", String::new()));
     let r = p.request(None);
     p.finish(r.revision, Ok(40));
-    assert_eq!(
-        (p.connection(), p.say()),
-        ("Connected", "Set on the TV".into())
-    );
+    assert_eq!((p.connection(), p.say()), ("Connected", String::new()));
     assert!(!p.status.retry());
     let r = p.request(Some(60));
-    assert_eq!(p.say(), "Setting…");
+    assert_eq!(p.say(), "");
     p.finish(r.revision, Ok(40));
     assert_eq!(p.say(), "TV stayed at 40");
     assert_eq!((p.shown(), p.level()), (Some(40), Some(60)));
@@ -274,29 +268,39 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
         ("Not responding", "TV not responding".into())
     );
     assert!(p.status.retry());
-    assert_eq!(p.setup_button(), "");
+    assert_eq!(p.help(), None);
 }
 
 #[test]
-fn missing_setup_says_so_and_offers_a_button() {
-    for (problem, text, button) in [
+fn missing_setup_says_so_and_what_would_help() {
+    for (problem, text, help) in [
         (
             Failure::NoCompanion,
-            "Companion isn’t installed",
-            "Get Companion",
+            "Needs LGTV Companion",
+            Some(Help::GetCompanion),
         ),
-        (Failure::NotPaired, "No TV paired", "Open Companion"),
-        (Failure::TvGone, "TV gone. Choose another.", ""),
+        (Failure::NotPaired, "Add your TV", Some(Help::AddTv)),
+        (Failure::TvGone, "TV gone. Choose another.", None),
+        (
+            Failure::PairAgain,
+            "Pair this TV again",
+            Some(Help::PairAgain),
+        ),
+        (
+            Failure::Damaged,
+            "Saved TVs are damaged",
+            Some(Help::PairAgain),
+        ),
     ] {
         let mut p = Panel::new();
         let r = p.request(None);
         p.finish(r.revision, Err(problem));
         assert_eq!((p.connection(), p.say()), ("Not set up", text.into()));
-        assert_eq!(p.setup_button(), button);
+        assert_eq!(p.help(), help);
         assert!(p.status.retry());
         let r = p.request(None);
         p.finish(r.revision, Ok(40));
-        assert_eq!((p.connection(), p.setup_button()), ("Connected", ""));
+        assert_eq!((p.connection(), p.help()), ("Connected", None));
     }
 }
 
@@ -310,8 +314,8 @@ fn disconnect_ignores_late_replies_and_reconnect_starts_clean() {
     assert_eq!((r.link, r.target), (Link::Drop, None));
     assert!(!p.finish(late.revision, Ok(60)));
     assert_eq!(
-        (p.connection(), p.say()),
-        ("Disconnected", "Brightness control is paused".into())
+        (p.connection(), p.shown(), p.say()),
+        ("Disconnected", None, String::new())
     );
     assert!(!p.status.retry());
     let r = p.reconnect();

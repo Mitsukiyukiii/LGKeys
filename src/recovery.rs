@@ -1,88 +1,98 @@
-//! Keep both transports on the paired device when its DHCP lease changes.
+//! Keep the connection on the paired device when its DHCP lease changes.
 use crate::{
     backend::{Connector, Tv},
-    companion::{Pairing, Saved, Source},
+    tvs::{Mac, Pairing, Route, Stamp, Tvs},
     Failure,
 };
 use std::{
     net::Ipv4Addr,
     sync::mpsc::{self, RecvTimeoutError, Sender},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Results of lookups that run in the background.
 pub(crate) enum Seen {
-    // A webOS reply came from this address. Its MAC is still unchecked.
-    Hint(Ipv4Addr),
-    Mac(Ipv4Addr, Option<[u8; 6]>),
+    // A webOS reply came from this address, with the name it gave. Nothing in it is
+    // checked yet.
+    Hint(Ipv4Addr, String),
+    Mac(Ipv4Addr, Option<Mac>),
     Searched,
 }
 
 // Windows repeats an unanswered ARP request after one second. A TV on Wi-Fi
 // often misses the first, so allow for two repeats before giving up.
-const PROBE: u64 = 2500;
+pub(crate) const PROBE: u64 = 2500;
 
 pub(crate) trait Lan {
-    // Only dynamic entries matching a paired MAC on the saved address's LAN.
-    fn candidates(
-        &self,
-        saved: Ipv4Addr,
-        macs: &[[u8; 6]],
-        deadline: Instant,
-    ) -> Result<Vec<Ipv4Addr>, Failure>;
-    // Neither call blocks. A probe sends one Mac, a search ends with Searched.
+    // Only dynamic entries matching a paired MAC, on any connected network.
+    fn candidates(&self, macs: &[Mac], deadline: Instant) -> Result<Vec<Ipv4Addr>, Failure>;
+    // Neither call blocks. A probe sends one Mac. A search covers every connected
+    // network and ends with Searched.
     fn probe(&self, ip: Ipv4Addr, reply: &Sender<Seen>);
-    fn search(&self, saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>);
+    fn search(&self, deadline: Instant, reply: &Sender<Seen>);
 }
 
-pub(crate) fn webos_reply(bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return false;
-    };
-    let mut lines = text.lines();
-    lines
-        .next()
-        .is_some_and(|line| line.starts_with("HTTP/1.1 200 "))
-        && lines.take_while(|l| !l.is_empty()).any(|line| {
-            line.split_once(':').is_some_and(|(k, v)| {
-                k.eq_ignore_ascii_case("ST")
-                    && v.trim()
-                        .eq_ignore_ascii_case("urn:lge-com:service:webos-second-screen:1")
-            })
-        })
+/// The name in a TV's search reply, which may be empty. None for anything else.
+pub(crate) fn webos_reply(bytes: &[u8]) -> Option<String> {
+    let mut lines = std::str::from_utf8(bytes).ok()?.lines();
+    if !lines.next()?.starts_with("HTTP/1.1 200 ") {
+        return None;
+    }
+    let (mut webos, mut name) = (false, String::new());
+    for line in lines.take_while(|line| !line.is_empty()) {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("ST") {
+            webos |= value.eq_ignore_ascii_case("urn:lge-com:service:webos-second-screen:1");
+        } else if key.eq_ignore_ascii_case("DLNADeviceName.lge.com") {
+            name = plain(value);
+        }
+    }
+    webos.then_some(name)
+}
+
+// Percent-decoded and safe to show.
+fn plain(text: &str) -> String {
+    let (mut bytes, mut rest) = (Vec::new(), text.as_bytes());
+    while let [first, tail @ ..] = rest {
+        let code = tail
+            .get(..2)
+            .filter(|hex| *first == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(code.unwrap_or(*first));
+        rest = if code.is_some() { &tail[2..] } else { tail };
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.trim();
+    let text = text.strip_prefix("[LG] webOS TV").unwrap_or(text);
+    text.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(48)
+        .collect()
 }
 
 pub(crate) trait Direct {
-    type Session: Tv;
-    // A certificate conflict is fatal. Transport failure permits a CLI attempt.
-    fn open(&mut self, tv: &Pairing, deadline: Instant) -> Result<Option<Self::Session>, Failure>;
-    fn check_peer(&self, tv: &Pairing, deadline: Instant) -> Result<(), Failure>;
+    fn open(&mut self, tv: &Pairing, deadline: Instant) -> Result<Box<dyn Tv>, Failure>;
 }
 
-fn limit(deadline: Instant, millis: u64) -> Instant {
+pub(crate) fn limit(deadline: Instant, millis: u64) -> Instant {
     deadline.min(Instant::now() + Duration::from_millis(millis))
 }
 
-fn confirm(lan: &impl Lan, tv: &Pairing, ip: Ipv4Addr, end: Instant) -> Result<bool, Failure> {
-    if Instant::now() >= end {
-        return Err(Failure::Timeout);
-    }
-    if !ip.is_private() {
-        return Ok(false);
-    }
-    let (tx, rx) = mpsc::channel();
-    lan.probe(ip, &tx);
-    match rx.recv_timeout(limit(end, PROBE).saturating_duration_since(Instant::now())) {
-        Ok(Seen::Mac(_, mac)) => Ok(mac.is_some_and(|m| tv.macs.contains(&m))),
-        Err(_) if Instant::now() >= end => Err(Failure::Timeout),
-        _ => Ok(false),
-    }
-}
-
-fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failure> {
+/// The one address that answers with a paired MAC now.
+pub(crate) fn locate(
+    lan: &impl Lan,
+    saved: Option<Ipv4Addr>,
+    macs: &[Mac],
+    end: Instant,
+) -> Result<Ipv4Addr, Failure> {
     if Instant::now() >= end {
         return Err(Failure::Timeout);
     }
@@ -90,10 +100,10 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
     // and a dead lease takes seconds to fail. Check every address at once so
     // a slow answer from one neither hides it nor delays the others.
     let (tx, rx) = mpsc::channel();
-    lan.probe(tv.ip, &tx);
-    let mut tried = vec![tv.ip];
-    let mut pending = 1;
-    let mut options = lan.candidates(tv.ip, &tv.macs, end)?;
+    let mut tried = Vec::new();
+    let mut pending = 0;
+    let mut options: Vec<_> = saved.into_iter().collect();
+    options.extend(lan.candidates(macs, end)?);
     let mut found = None;
     let mut until = end;
     // Known addresses get a head start before any multicast.
@@ -104,7 +114,7 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
             if tried.contains(&ip) || !ip.is_private() {
                 continue;
             }
-            if tried.len() >= 5 {
+            if tried.len() >= 8 {
                 return Err(Failure::Unavailable);
             }
             tried.push(ip);
@@ -116,7 +126,7 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
         } else if search_at.is_some_and(|at| pending == 0 || Instant::now() >= at) {
             search_at = None;
             searching = true;
-            lan.search(tv.ip, limit(end, 1500), &tx);
+            lan.search(limit(end, 1500), &tx);
         }
         if pending == 0 && (found.is_some() || !searching) {
             break;
@@ -125,7 +135,7 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
         match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
             Ok(Seen::Mac(ip, mac)) => {
                 pending -= 1;
-                if mac.is_some_and(|m| tv.macs.contains(&m)) {
+                if mac.is_some_and(|m| macs.contains(&m)) {
                     if found.replace(ip).is_some() {
                         return Err(Failure::Unavailable);
                     }
@@ -133,11 +143,11 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
                     until = limit(end, 550);
                 }
             }
-            Ok(Seen::Hint(ip)) => options.push(ip),
+            Ok(Seen::Hint(ip, _)) => options.push(ip),
             Ok(Seen::Searched) => {
                 searching = false;
                 if found.is_none() {
-                    options = lan.candidates(tv.ip, &tv.macs, end)?;
+                    options = lan.candidates(macs, end)?;
                 }
             }
             Err(RecvTimeoutError::Timeout) if Instant::now() < until => {}
@@ -147,119 +157,60 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
     found.ok_or(Failure::Unavailable)
 }
 
-struct Target {
-    tv: Pairing,
-    // Only a move needs a compare-before-write snapshot.
-    previous: Option<Saved>,
-}
-
 pub(crate) struct Dialer<L, D> {
-    source: Source,
+    tvs: Tvs,
     lan: L,
     direct: D,
-    modified: Option<SystemTime>,
-    paired: bool,
-    #[cfg(test)]
-    pub(crate) read_only: bool,
+    stamp: Stamp,
 }
 
 impl<L: Lan, D: Direct> Dialer<L, D> {
-    pub(crate) fn with(source: Source, lan: L, direct: D) -> Self {
+    pub(crate) fn with(tvs: Tvs, lan: L, direct: D) -> Self {
         Self {
-            source,
+            tvs,
             lan,
             direct,
-            modified: None,
-            paired: false,
-            #[cfg(test)]
-            read_only: false,
+            stamp: Stamp::default(),
         }
-    }
-
-    fn target(&mut self, end: Instant) -> Result<Option<Target>, Failure> {
-        if Instant::now() >= end {
-            return Err(Failure::Timeout);
-        }
-        let stamp = self.source.stamp();
-        let saved = match self.source.load()? {
-            Some(saved) => saved,
-            None if !self.paired => return Ok(None),
-            // Don't silently downgrade after a previously verified config
-            // becomes unreadable.
-            None => return Err(Failure::Unavailable),
-        };
-        self.paired = true;
-        let live = locate(&self.lan, &saved.tv, limit(end, 3000))?;
-        if self.source.stamp() != stamp {
-            return Err(Failure::Unavailable);
-        }
-        let tv = Pairing {
-            ip: live,
-            key: saved.tv.key.clone(),
-            macs: saved.tv.macs.clone(),
-        };
-        let previous = (saved.tv.ip != live).then_some(saved);
-        Ok(Some(Target { tv, previous }))
-    }
-
-    fn sync(&mut self, target: &Target, end: Instant, registered: bool) -> Result<(), Failure> {
-        if let Some(saved) = &target.previous {
-            #[cfg(test)]
-            if self.read_only {
-                return if registered {
-                    Ok(())
-                } else {
-                    Err(Failure::Unavailable)
-                };
-            }
-            // No stale snapshot or SSDP response authorizes a config change.
-            if !confirm(&self.lan, &target.tv, target.tv.ip, end)? {
-                return Err(Failure::Unavailable);
-            }
-            if let Err(err) = self.source.save_ip(saved, target.tv.ip) {
-                // A locked or read-only file needn't disable a verified socket.
-                // A changed snapshot or a CLI dispatch must fail closed.
-                if !registered || !self.source.unchanged(saved) {
-                    return Err(err);
-                }
-            }
-            self.modified = self.source.stamp();
-        }
-        Ok(())
     }
 }
 
 impl<L: Lan, D: Direct> Connector for Dialer<L, D> {
-    type Session = D::Session;
-
     fn changed(&self) -> bool {
-        self.source.stamp() != self.modified
+        self.tvs.stamp() != self.stamp
     }
 
-    fn connect(&mut self, end: Instant) -> Result<Option<Self::Session>, Failure> {
-        self.modified = self.source.stamp();
-        let Some(target) = self.target(end)? else {
-            return Ok(None);
+    fn switch(&mut self) -> bool {
+        self.tvs.switch()
+    }
+
+    fn connect(&mut self, end: Instant) -> Result<Box<dyn Tv>, Failure> {
+        self.stamp = self.tvs.stamp();
+        let (id, route) = self.tvs.load()?;
+        let saved = match route {
+            Route::Direct(pairing) => pairing,
+            Route::Tool(tool) => return Ok(tool),
         };
-        let session = self.direct.open(&target.tv, end)?;
+        // The key goes only to an address that has the paired hardware.
+        let ip = locate(&self.lan, Some(saved.ip), &saved.macs, limit(end, 3000))?;
         if self.changed() {
             return Err(Failure::Unavailable);
         }
-        if session.is_some() {
-            self.sync(&target, end, true)?;
+        let moved = ip != saved.ip;
+        let session = self.direct.open(&Pairing { ip, ..saved.clone() }, end);
+        if session.as_ref().err() == Some(&Failure::PairAgain) {
+            self.tvs.refuse(&saved.key);
+            self.stamp = self.tvs.stamp();
+        }
+        let session = session?;
+        if self.changed() {
+            return Err(Failure::Unavailable);
+        }
+        // The TV accepted its key there. A file that cannot be written now does not
+        // matter, because the next connection looks for the TV again.
+        if moved && self.tvs.moved(&id, ip).is_ok() {
+            self.stamp = self.tvs.stamp();
         }
         Ok(session)
-    }
-
-    fn before_cli(&mut self, end: Instant) -> Result<(), Failure> {
-        // LGTVcli reads Device1.IP itself. It cannot take an address override.
-        // A move during cooldown must also be checked before a model/read/set.
-        if let Some(target) = self.target(end)? {
-            if target.previous.is_some() {
-                self.direct.check_peer(&target.tv, limit(end, 1500))?;
-                self.sync(&target, end, false)?;
-            }
-        }
-        Ok(())
     }
 }

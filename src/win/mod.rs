@@ -13,7 +13,6 @@ use windows_sys::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::*,
-        Globalization::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{LibraryLoader::GetModuleHandleW, Registry::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
@@ -24,7 +23,7 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
-use ui::{Look, PanelWindow};
+use ui::{Look, PanelWindow, TvOption};
 
 mod logo;
 mod package;
@@ -62,6 +61,9 @@ struct App {
     // Where the window was, and how far Settings pushed it up.
     position: Cell<Option<PhysicalPosition>>,
     lifted: Cell<i32>,
+    tvs: tvs::Tvs,
+    // From when the list of TVs was last shown.
+    stamp: Cell<tvs::Stamp>,
 }
 
 // Never freed, so Slint is not torn down while the thread exits.
@@ -95,17 +97,8 @@ fn mark(size: u32, light: bool) -> Image {
     picture(size, &logo::draw(size, colors))
 }
 
-unsafe fn clock() -> String {
-    let mut text = [0u16; 32];
-    let length = GetTimeFormatEx(
-        null(),
-        TIME_NOSECONDS,
-        null(),
-        null(),
-        text.as_mut_ptr(),
-        text.len() as i32,
-    );
-    String::from_utf16_lossy(&text[..(length - 1).max(0) as usize])
+unsafe fn browse(url: PCWSTR) {
+    ShellExecuteW(null_mut(), w!("open"), url, null(), null(), SW_SHOWNORMAL);
 }
 
 unsafe fn work_area(monitor: HMONITOR) -> RECT {
@@ -126,7 +119,6 @@ impl App {
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
-        ui.set_setup_button(p.setup_button().into());
         ui.set_offline(p.status == Status::Disconnected);
     }
 
@@ -229,6 +221,38 @@ impl App {
         self.look(settings::light());
     }
 
+    unsafe fn show_tvs(&self) {
+        self.stamp.set(self.tvs.stamp());
+        let list = self.tvs.list().unwrap_or_default();
+        let active = self.tvs.active();
+        let tv = active.as_ref();
+        let current = list.iter().position(|other| Some(other) == tv);
+        let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
+        self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
+        self.ui
+            .set_ip(known(tv.and_then(|tv| tv.ip).map(|ip| ip.to_string())));
+        self.ui
+            .set_mac(known(tv.and_then(|tv| tv.macs.first()).map(tvs::mac_text)));
+        self.ui.set_tv(current.map_or(-1, |i| i as i32));
+        let options = list.iter().map(|tv| TvOption {
+            name: tv.name.as_str().into(),
+            available: tv.problem.is_none(),
+        });
+        self.ui
+            .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
+    }
+
+    unsafe fn choose_tv(&self, index: i32) {
+        let list = self.tvs.list().unwrap_or_default();
+        if let Some(tv) = usize::try_from(index).ok().and_then(|i| list.get(i)) {
+            self.tvs.select(&tv.id);
+            self.ui.set_name("LG TV".into());
+            self.ui.set_model("Unknown".into());
+            self.show_tvs();
+            self.reconnect();
+        }
+    }
+
     fn look(&self, light: bool) {
         self.ui.global::<Look>().set_light(light);
         let size = (22. * self.ui.window().scale_factor()).round() as u32;
@@ -290,6 +314,7 @@ impl App {
         let window = self.ui.window();
         if !window.is_visible() {
             self.ui.set_at_sign_in(settings::at_sign_in());
+            self.show_tvs();
             window.set_position(self.position.get().unwrap_or_else(|| self.corner()));
             if let Err(e) = self.ui.show() {
                 return error(&format!("Could not open the LGKeys window: {e}"));
@@ -299,7 +324,7 @@ impl App {
         // Slint creates the native window a moment later.
         SetTimer(self.hwnd, FRONT, 15, None);
         let status = self.panel.borrow().status;
-        // Setup may have been finished in LGTV Companion since.
+        // The TV may have been added in LGTV Companion since.
         if !status.retry() || matches!(status, Status::Failed(e) if e.setup()) {
             self.refresh();
         }
@@ -340,13 +365,15 @@ impl App {
                     match event {
                         Event::Model(label) if label.is_empty() => {
                             self.ui.set_name("LG TV".into());
-                            self.ui.set_model("Not known yet".into());
+                            self.ui.set_model("Unknown".into());
                         }
                         Event::Model(label) => {
                             self.ui
                                 .set_name(format!("LG {}", short_model(&label)).into());
                             self.ui.set_model(label.into());
                         }
+                        // For the Add TV page, which is not there yet.
+                        Event::Adding(_) => {}
                         Event::Checking(id) => {
                             let mut p = self.panel.borrow_mut();
                             if id == p.revision {
@@ -356,8 +383,9 @@ impl App {
                         Event::Done(id, result) => {
                             let updated = self.panel.borrow_mut().finish(id, result);
                             if updated {
-                                if result.is_ok() {
-                                    self.ui.set_last_checked(clock().into());
+                                // The worker may have found the TV at a new address.
+                                if self.tvs.stamp() != self.stamp.get() {
+                                    self.show_tvs();
                                 }
                                 self.sync();
                                 self.update_tray();
@@ -409,13 +437,6 @@ impl App {
             ui.on_nudge(|level| self.nudge(level));
             ui.on_apply(|level| self.send(Some(level.clamp(0, 100) as u8)));
             ui.on_retry(|| self.retry());
-            ui.on_fix_setup(|| {
-                if self.panel.borrow().status == Status::Failed(Failure::NotPaired) {
-                    companion::open();
-                } else {
-                    companion::open_downloads();
-                }
-            });
             ui.on_disconnect(|| self.disconnect());
             ui.on_reconnect(|| self.reconnect());
             ui.on_resized(|settings| self.resized(settings));
@@ -432,15 +453,12 @@ impl App {
                 settings::set_snap(!settings::snap());
                 self.ui.set_snap(settings::snap());
             });
-            ui.on_suggest(|| {
-                ShellExecuteW(
-                    null_mut(),
-                    w!("open"),
-                    w!("https://github.com/Mitsukiyukiii/LGKeys/issues"),
-                    null(),
-                    null(),
-                    SW_SHOWNORMAL,
-                );
+            ui.on_open_companion_page(|| {
+                browse(w!("https://github.com/JPersson77/LGTVCompanion"));
+            });
+            ui.on_choose_tv(|i| self.choose_tv(i));
+            ui.on_feedback(|| {
+                browse(w!("https://github.com/Mitsukiyukiii/LGKeys/issues"));
             });
             ui.on_close_panel(|| self.hide());
             ui.on_exit(|| {
@@ -472,10 +490,13 @@ pub fn run() -> Result<(), String> {
             PostMessageW(previous, SHOW, 0, 0);
             return Ok(());
         }
-        let source =
-            companion::Source::standard().ok_or("Windows’ shared settings folder is unavailable.")?;
-        let cli = source.cli();
-        let tvs = tvs::Tvs::new(source, settings::tv(), settings::set_tv);
+        let folder = folders::local().ok_or("Windows’ app data folder is unavailable.")?;
+        let tvs = tvs::Tvs::new(
+            store::Store::new(folder.join("LGKeys").join("TVs.json")),
+            companion::Companion::standard(),
+            settings::tv(),
+            settings::set_tv,
+        );
         let icon = tray::icon();
         if icon.is_null() {
             return Err("Could not create the LGKeys tray icon.".into());
@@ -524,20 +545,20 @@ pub fn run() -> Result<(), String> {
         ui.set_free(ModelRc::new(VecModel::from(free)));
         ui.set_app_icon(picture(64, &logo::tile(64)));
         ui.set_name("LG TV".into());
-        ui.set_model("Not known yet".into());
-        ui.set_last_checked("Not yet".into());
+        ui.set_model("Unknown".into());
         ui.set_version(env!("CARGO_PKG_VERSION").into());
 
         let (tx, rx) = mpsc::channel();
         let address = hwnd as usize;
         let (out, events) = mpsc::channel();
+        let shared = tvs.clone();
         thread::spawn(move || {
             let post = move |event: Event| {
                 if out.send(event).is_ok() {
                     PostMessageW(address as HWND, RESULT, 0, 0);
                 }
             };
-            let tv = backend::Backend::new(direct::Dialer::new(tvs), cli);
+            let tv = backend::Backend::new(direct::Dialer::new(shared));
             worker(tv, rx, post);
         });
         let a: &'static App = Box::leak(Box::new(App {
@@ -552,6 +573,8 @@ pub fn run() -> Result<(), String> {
             events,
             position: Cell::new(None),
             lifted: Cell::new(0),
+            tvs,
+            stamp: Cell::default(),
         }));
         APP.with(|slot| slot.set(Some(a)));
         a.connect();

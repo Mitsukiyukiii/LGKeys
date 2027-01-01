@@ -34,14 +34,22 @@ enum Failure {
     Unavailable,
     Readback,
     Range,
+    // This TV has no encrypted connection, which only LGTV Companion can use.
     NoCompanion,
     NotPaired,
     TvGone,
+    // The TV forgot LGKeys, or this Windows account cannot read the key.
+    PairAgain,
+    // The file with the TVs cannot be understood.
+    Damaged,
 }
 impl Failure {
     // Nothing is wrong with the TV. The person has to set something up first.
     fn setup(self) -> bool {
-        matches!(self, Self::NoCompanion | Self::NotPaired | Self::TvGone)
+        matches!(
+            self,
+            Self::NoCompanion | Self::NotPaired | Self::TvGone | Self::PairAgain | Self::Damaged
+        )
     }
 }
 fn parse_model(raw: &str) -> Option<String> {
@@ -111,6 +119,15 @@ impl Status {
     }
 }
 
+/// A button to show beside the problem.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum Help {
+    GetCompanion,
+    AddTv,
+    PairAgain,
+}
+
 struct Panel {
     revision: usize,
     requested: Option<u8>,
@@ -131,10 +148,10 @@ impl Panel {
     }
     // After a problem, show what the TV last reported instead of the request.
     fn shown(&self) -> Option<u8> {
-        if self.status.retry() {
-            self.confirmed
-        } else {
-            self.level()
+        match self.status {
+            Status::Disconnected => None,
+            s if s.retry() => self.confirmed,
+            _ => self.level(),
         }
     }
     fn preview(&mut self, v: u8) {
@@ -192,28 +209,32 @@ impl Panel {
             _ => "Connected",
         }
     }
-    // A button that helps with missing setup.
-    fn setup_button(&self) -> &'static str {
-        match self.status {
-            Status::Failed(Failure::NoCompanion) => "Get Companion",
-            Status::Failed(Failure::NotPaired) => "Open Companion",
-            _ => "",
+    // What the window can offer to put it right.
+    #[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
+    fn help(&self) -> Option<Help> {
+        let Status::Failed(e) = self.status else {
+            return None;
+        };
+        match e {
+            Failure::NoCompanion => Some(Help::GetCompanion),
+            Failure::NotPaired => Some(Help::AddTv),
+            Failure::PairAgain | Failure::Damaged => Some(Help::PairAgain),
+            _ => None,
         }
     }
-    // The line under the brightness heading.
+    // What went wrong, shown in place of the heading. Empty when all is well.
     fn say(&self) -> String {
         match (self.status, self.confirmed) {
             (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
-            (Status::Failed(Failure::NoCompanion), _) => "Companion isn’t installed".into(),
-            (Status::Failed(Failure::NotPaired), _) => "No TV paired".into(),
+            (Status::Failed(Failure::NoCompanion), _) => "Needs LGTV Companion".into(),
+            (Status::Failed(Failure::NotPaired), _) => "Add your TV".into(),
             (Status::Failed(Failure::TvGone), _) => "TV gone. Choose another.".into(),
+            (Status::Failed(Failure::PairAgain), _) => "Pair this TV again".into(),
+            (Status::Failed(Failure::Damaged), _) => "Saved TVs are damaged".into(),
             (Status::Failed(_), _) => "TV not responding".into(),
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
             (Status::Mismatch, None) => "TV kept another value".into(),
-            (Status::Reading, _) => "Checking the TV…".into(),
-            (Status::Preview | Status::Applying | Status::Verifying, _) => "Setting…".into(),
-            (Status::Disconnected, _) => "Brightness control is paused".into(),
-            (Status::Ready, _) => "Set on the TV".into(),
+            _ => String::new(),
         }
     }
 }
@@ -224,6 +245,9 @@ enum Event {
     Done(usize, Result<u8, Failure>),
     // Empty after switching to another TV.
     Model(String),
+    // Progress of finding or pairing a TV.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Adding(add::Adding),
 }
 
 // Keep only the final value of a burst. Bound the quiet period for sustained input.
@@ -323,13 +347,17 @@ fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Eve
         }
     }
 }
+mod add;
 mod backend;
 mod companion;
 #[cfg(windows)]
 mod direct;
 #[cfg(windows)]
+mod folders;
+#[cfg(windows)]
 mod lan;
 mod recovery;
+mod store;
 mod tvs;
 mod webos;
 #[cfg(windows)]

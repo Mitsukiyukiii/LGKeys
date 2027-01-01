@@ -1,10 +1,10 @@
-//! The TVs LGKeys can control, whoever supplies them.
+//! The TVs LGKeys can control: its own, then the ones another source knows.
 //!
-//! The window uses `Tvs`: `list`, `active`, `select`, `stamp` and `add`. After
-//! `select` it sends a `Link::Renew` request, and only then does the worker switch.
-//! A brightness change that was already queued therefore never reaches the new TV.
-//! Each `Source` is one place that TVs and their pairings can come from.
-use crate::Failure;
+//! The window uses `list`, `active`, `select`, `forget` and `stamp`. After `select`
+//! it sends a `Link::Renew` request, and only then does the worker switch. A
+//! brightness change that was already queued therefore never reaches the new TV.
+//! `add` finds and pairs new TVs.
+use crate::{backend, store::Store, Failure};
 use std::{
     net::Ipv4Addr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -21,33 +21,72 @@ pub(crate) struct Tv {
     pub name: String,
     pub ip: Option<Ipv4Addr>,
     pub macs: Vec<Mac>,
-    /// False until the TV is paired.
-    pub usable: bool,
+    /// Why it cannot be used yet.
+    pub problem: Option<Failure>,
+    /// Paired by LGKeys, so `forget` can remove it.
+    pub own: bool,
 }
 
-/// For the connection code only, so it does not implement Debug.
+/// Holds a secret, so it does not implement Debug.
+#[derive(Clone)]
 pub(crate) struct Pairing {
-    pub id: String,
     pub ip: Ipv4Addr,
     pub key: String,
     pub macs: Vec<Mac>,
 }
 
-/// A pairing and the exact text it came from, for compare-before-write.
-pub(crate) struct Saved {
-    pub tv: Pairing,
-    pub raw: String,
+pub(crate) enum Route {
+    Direct(Pairing),
+    /// Another program that knows how to reach this TV.
+    Tool(Box<dyn backend::Tv>),
 }
 
+/// A place besides LGKeys' own file that TVs can come from. LGKeys only reads it.
 pub(crate) trait Source: Send + Sync {
     /// Differs after the TVs may have changed. Cheap enough to call often.
     fn stamp(&self) -> Option<SystemTime>;
     fn list(&self) -> Result<Vec<Tv>, Failure>;
-    /// None when only the source's own tool can reach this TV.
-    fn load(&self, id: &str) -> Result<Option<Saved>, Failure>;
-    fn unchanged(&self, saved: &Saved) -> bool;
-    /// Called only after the paired TV was verified at the new address.
-    fn save_ip(&self, saved: &Saved, ip: Ipv4Addr) -> Result<(), Failure>;
+    fn load(&self, id: &str) -> Result<Route, Failure>;
+}
+
+pub(crate) type Stamp = [Option<SystemTime>; 2];
+
+fn hex(mac: &Mac) -> String {
+    mac.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// For showing, such as 02:00:00:12:34:56.
+pub(crate) fn mac_text(mac: &Mac) -> String {
+    mac.map(|b| format!("{b:02X}")).join(":")
+}
+
+pub(crate) fn parse_mac(text: &str) -> Option<Mac> {
+    if !text.is_ascii() {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let stride = match bytes.len() {
+        12 => 2,
+        17 if matches!(bytes[2], b':' | b'-') => 3,
+        _ => return None,
+    };
+    let mut mac = [0; 6];
+    for (index, octet) in mac.iter_mut().enumerate() {
+        let start = index * stride;
+        if stride == 3 && index != 0 && bytes[start - 1] != bytes[2] {
+            return None;
+        }
+        let pair = &text[start..start + 2];
+        if !pair.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        *octet = u8::from_str_radix(pair, 16).ok()?;
+    }
+    (mac != [0; 6] && mac[0] & 1 == 0).then_some(mac)
+}
+
+pub(crate) fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 512 && !key.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// The hardware addresses, or the name for a TV saved without any.
@@ -55,13 +94,14 @@ pub(crate) fn identity(macs: &[Mac], name: &str) -> String {
     if macs.is_empty() {
         return format!("name:{name}");
     }
-    let mut parts: Vec<String> = macs
-        .iter()
-        .map(|mac| mac.iter().map(|b| format!("{b:02x}")).collect())
-        .collect();
+    let mut parts: Vec<String> = macs.iter().map(hex).collect();
     parts.sort();
     parts.dedup();
     parts.join("+")
+}
+
+pub(crate) fn share(a: &[Mac], b: &[Mac]) -> bool {
+    a.iter().any(|mac| b.contains(mac))
 }
 
 // A TV keeps its identity when one of several addresses is added or removed.
@@ -70,9 +110,7 @@ fn find<'a>(list: &'a [Tv], id: &str) -> Option<&'a Tv> {
     if let Some(tv) = same.next() {
         return same.next().is_none().then_some(tv);
     }
-    let shares = |tv: &&Tv| {
-        !tv.macs.is_empty() && tv.id.split('+').any(|mac| id.split('+').any(|m| m == mac))
-    };
+    let shares = |tv: &&Tv| tv.macs.iter().any(|mac| id.split('+').any(|m| m == hex(mac)));
     let mut close = list.iter().filter(shares);
     let tv = close.next()?;
     close.next().is_none().then_some(tv)
@@ -82,7 +120,11 @@ fn pick<'a>(list: &'a [Tv], wanted: Option<&str>) -> Result<&'a Tv, Failure> {
     match wanted {
         // Never fall back to another TV than the one that was chosen.
         Some(id) if !list.is_empty() => find(list, id).ok_or(Failure::TvGone),
-        _ => list.iter().find(|tv| tv.usable).ok_or(Failure::NotPaired),
+        _ => list
+            .iter()
+            .find(|tv| tv.problem.is_none())
+            .or(list.first())
+            .ok_or(Failure::NotPaired),
     }
 }
 
@@ -94,7 +136,8 @@ struct Choice {
 }
 
 struct Inner {
-    source: Box<dyn Source>,
+    store: Store,
+    other: Box<dyn Source>,
     choice: Mutex<Choice>,
     remember: fn(&str),
 }
@@ -103,39 +146,16 @@ struct Inner {
 #[derive(Clone)]
 pub(crate) struct Tvs(Arc<Inner>);
 
-// The window does not use all of this yet.
-#[cfg_attr(not(test), allow(dead_code))]
-impl Tvs {
-    pub(crate) fn list(&self) -> Result<Vec<Tv>, Failure> {
-        self.0.source.list()
-    }
-
-    /// The selected TV, or the first usable one when none was ever selected.
-    pub(crate) fn active(&self) -> Option<Tv> {
-        let selected = self.choice().selected.clone();
-        pick(&self.list().ok()?, selected.as_deref()).ok().cloned()
-    }
-
-    /// Takes effect at the next `Link::Renew` and is remembered.
-    pub(crate) fn select(&self, id: &str) {
-        self.choice().selected = Some(id.to_owned());
-        (self.0.remember)(id);
-    }
-
-    /// Undecided: how a TV gets added. False means nothing was started.
-    pub(crate) fn add(&self) -> bool {
-        false
-    }
-}
-
 impl Tvs {
     pub(crate) fn new(
-        source: impl Source + 'static,
+        store: Store,
+        other: impl Source + 'static,
         remembered: Option<String>,
         remember: fn(&str),
     ) -> Self {
         Self(Arc::new(Inner {
-            source: Box::new(source),
+            store,
+            other: Box::new(other),
             choice: Mutex::new(Choice {
                 selected: remembered.clone(),
                 connected: remembered,
@@ -148,9 +168,71 @@ impl Tvs {
         self.0.choice.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    // One unreadable source must not hide the other one's TVs.
+    fn read(&self) -> (Vec<Tv>, Option<Failure>) {
+        let (mut list, mut problem) = match self.0.store.list() {
+            Ok(list) => (list, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        match self.0.other.list() {
+            Ok(others) => {
+                for mut tv in others {
+                    if list.iter().any(|own| own.own && share(&own.macs, &tv.macs)) {
+                        continue;
+                    }
+                    tv.ip = self.0.store.address(&tv.id).or(tv.ip);
+                    list.push(tv);
+                }
+            }
+            Err(e) => problem = problem.or(Some(e)),
+        }
+        (list, problem)
+    }
+
+    /// Each TV once. An empty list with a reason is an error.
+    pub(crate) fn list(&self) -> Result<Vec<Tv>, Failure> {
+        match self.read() {
+            (list, Some(problem)) if list.is_empty() => Err(problem),
+            (list, _) => Ok(list),
+        }
+    }
+
+    /// The selected TV, or the first usable one when none was ever selected.
+    pub(crate) fn active(&self) -> Option<Tv> {
+        let selected = self.choice().selected.clone();
+        pick(&self.read().0, selected.as_deref()).ok().cloned()
+    }
+
+    /// Takes effect at the next `Link::Renew` and is remembered.
+    pub(crate) fn select(&self, id: &str) {
+        self.choice().selected = Some(id.to_owned());
+        (self.0.remember)(id);
+    }
+
+    /// Removes LGKeys' own pairing. False when it has none for this TV.
+    #[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
+    pub(crate) fn forget(&self, id: &str) -> Result<bool, Failure> {
+        self.0.store.forget(id)
+    }
+
     /// Compare with an earlier stamp to see whether to read the list again.
-    pub(crate) fn stamp(&self) -> Option<SystemTime> {
-        self.0.source.stamp()
+    pub(crate) fn stamp(&self) -> Stamp {
+        [self.0.store.stamp(), self.0.other.stamp()]
+    }
+
+    /// Keeps a new pairing and returns the TV's identity.
+    pub(crate) fn save(&self, name: &str, mut pairing: Pairing) -> Result<String, Failure> {
+        // Another source may know the TV's other network adapter as well.
+        for tv in self.read().0 {
+            if share(&tv.macs, &pairing.macs) {
+                for mac in tv.macs {
+                    if !pairing.macs.contains(&mac) {
+                        pairing.macs.push(mac);
+                    }
+                }
+            }
+        }
+        self.0.store.save(name, &pairing)
     }
 
     /// The worker's side of `select`. True when the next connection is to another TV.
@@ -161,25 +243,38 @@ impl Tvs {
         changed
     }
 
-    /// The TV to connect to, by identity, and its pairing.
-    pub(crate) fn load(&self) -> Result<(String, Option<Saved>), Failure> {
+    /// The TV to connect to, by identity, and how to reach it.
+    pub(crate) fn load(&self) -> Result<(String, Route), Failure> {
         let connected = self.choice().connected.clone();
-        let list = self.list()?;
-        let tv = pick(&list, connected.as_deref())?;
-        if !tv.usable {
-            return Err(Failure::NotPaired);
+        let (list, unread) = self.read();
+        let tv = pick(&list, connected.as_deref()).map_err(|e| unread.unwrap_or(e))?;
+        if let Some(problem) = tv.problem {
+            return Err(problem);
         }
-        Ok((tv.id.clone(), self.0.source.load(&tv.id)?))
+        let mut route = if tv.own {
+            self.0.store.load(&tv.id)
+        } else {
+            self.0.other.load(&tv.id)
+        }?;
+        if let Route::Direct(pairing) = &mut route {
+            if self.0.store.refused(&pairing.key) {
+                return Err(Failure::PairAgain);
+            }
+            pairing.ip = tv.ip.unwrap_or(pairing.ip);
+        }
+        Ok((tv.id.clone(), route))
     }
 
-    pub(crate) fn unchanged(&self, saved: &Saved) -> bool {
-        self.0.source.unchanged(saved)
+    /// Only after the paired TV answered at the new address.
+    pub(crate) fn moved(&self, id: &str, ip: Ipv4Addr) -> Result<(), Failure> {
+        self.0.store.set_address(id, ip)
     }
 
-    pub(crate) fn save_ip(&self, saved: &Saved, ip: Ipv4Addr) -> Result<(), Failure> {
-        self.0.source.save_ip(saved, ip)
+    /// The TV no longer accepts this key. Sending it again would bring up its prompt.
+    pub(crate) fn refuse(&self, key: &str) {
+        self.0.store.refuse(key);
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

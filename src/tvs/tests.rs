@@ -1,21 +1,31 @@
 use super::*;
 use crate::{
     backend::{self, Backend, Connector},
+    store::tests::Folder,
     worker, Event, Link, Request,
 };
-use std::{cell::RefCell, rc::Rc, sync::mpsc, time::Instant};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 const A: Mac = [2, 0, 0, 0, 0, 1];
 const B: Mac = [2, 0, 0, 0, 0, 2];
 const C: Mac = [2, 0, 0, 0, 0, 3];
+const HERE: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 8);
 
 /// A source with no file behind it, whose TVs a test can change.
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<Vec<Tv>>>);
+pub(crate) struct Fake(Arc<Mutex<Option<Vec<Tv>>>>);
 
 impl Fake {
-    fn set(&self, tvs: &[Tv]) {
-        *self.0.lock().unwrap() = tvs.to_vec();
+    pub(crate) fn set(&self, tvs: &[Tv]) {
+        *self.0.lock().unwrap() = Some(tvs.to_vec());
+    }
+    fn break_it(&self) {
+        *self.0.lock().unwrap() = None;
     }
 }
 
@@ -24,51 +34,60 @@ impl Source for Fake {
         None
     }
     fn list(&self) -> Result<Vec<Tv>, Failure> {
-        Ok(self.0.lock().unwrap().clone())
+        let list = self.0.lock().unwrap().clone();
+        list.ok_or(Failure::Unavailable)
     }
-    fn load(&self, id: &str) -> Result<Option<Saved>, Failure> {
+    fn load(&self, id: &str) -> Result<Route, Failure> {
         let list = self.list()?;
         let tv = list.iter().find(|tv| tv.id == id).unwrap();
-        Ok(Some(Saved {
-            tv: Pairing {
-                id: tv.id.clone(),
-                ip: tv.ip.unwrap(),
-                key: "synthetic".into(),
-                macs: tv.macs.clone(),
-            },
-            raw: String::new(),
+        Ok(Route::Direct(Pairing {
+            ip: tv.ip.unwrap(),
+            key: "theirs".into(),
+            macs: tv.macs.clone(),
         }))
-    }
-    fn unchanged(&self, _: &Saved) -> bool {
-        true
-    }
-    fn save_ip(&self, _: &Saved, _: Ipv4Addr) -> Result<(), Failure> {
-        Ok(())
     }
 }
 
-fn tv(name: &str, macs: &[Mac]) -> Tv {
+pub(crate) fn tv(name: &str, macs: &[Mac]) -> Tv {
     Tv {
         id: identity(macs, name),
         name: name.into(),
-        ip: Some(Ipv4Addr::new(10, 0, 0, 1)),
+        ip: Some(HERE),
         macs: macs.to_vec(),
-        usable: true,
+        problem: None,
+        own: false,
     }
 }
 
 fn unpaired(name: &str, macs: &[Mac]) -> Tv {
     Tv {
-        usable: false,
+        problem: Some(Failure::NotPaired),
         ..tv(name, macs)
     }
 }
 
-fn start(tvs: &[Tv], remembered: Option<&Tv>) -> (Fake, Tvs) {
-    let fake = Fake::default();
-    fake.set(tvs);
-    let all = Tvs::new(fake.clone(), remembered.map(|tv| tv.id.clone()), |_| {});
-    (fake, all)
+// The folder has to outlive the TVs.
+fn start(list: &[Tv], remembered: Option<&Tv>) -> (Fake, Tvs, Folder) {
+    let (fake, folder) = (Fake::default(), Folder::new());
+    fake.set(list);
+    let remembered = remembered.map(|tv| tv.id.clone());
+    let tvs = Tvs::new(folder.store(), fake.clone(), remembered, |_| {});
+    (fake, tvs, folder)
+}
+
+fn own(key: &str, macs: &[Mac]) -> Pairing {
+    Pairing {
+        ip: HERE,
+        key: key.into(),
+        macs: macs.to_vec(),
+    }
+}
+
+fn key(tvs: &Tvs) -> Result<String, Failure> {
+    match tvs.load()?.1 {
+        Route::Direct(pairing) => Ok(pairing.key),
+        Route::Tool(_) => panic!("not a pairing"),
+    }
 }
 
 fn active(tvs: &Tvs) -> Option<String> {
@@ -81,25 +100,26 @@ fn loaded(tvs: &Tvs) -> Result<String, Failure> {
 
 #[test]
 fn nothing_remembered_uses_the_first_usable_tv() {
-    let (fake, tvs) = start(&[], None);
+    let (fake, tvs, _folder) = start(&[], None);
     assert_eq!(tvs.list(), Ok(vec![]));
     assert_eq!((active(&tvs), loaded(&tvs)), (None, Err(Failure::NotPaired)));
 
+    // Shown, so that the window can offer to pair it.
     fake.set(&[unpaired("Den", &[A])]);
-    assert_eq!((active(&tvs), loaded(&tvs)), (None, Err(Failure::NotPaired)));
+    assert_eq!(active(&tvs).as_deref(), Some("Den"));
+    assert_eq!(loaded(&tvs), Err(Failure::NotPaired));
 
     // One that was added and paired while LGKeys was running.
     let den = tv("Den", &[A]);
     fake.set(&[unpaired("Hall", &[B]), den.clone()]);
     assert_eq!(active(&tvs).as_deref(), Some("Den"));
     assert_eq!(loaded(&tvs), Ok(den.id));
-    assert!(!tvs.add());
 }
 
 #[test]
 fn a_choice_survives_a_new_order_name_or_address() {
     let (den, hall) = (tv("TV", &[A]), tv("TV", &[B]));
-    let (fake, tvs) = start(&[den.clone(), hall.clone()], Some(&hall));
+    let (fake, tvs, _folder) = start(&[den.clone(), hall.clone()], Some(&hall));
     // The same name twice is fine, because names do not identify a TV.
     assert_eq!(loaded(&tvs), Ok(hall.id.clone()));
     fake.set(&[hall.clone(), den.clone()]);
@@ -113,7 +133,7 @@ fn a_choice_survives_a_new_order_name_or_address() {
 #[test]
 fn a_missing_or_unclear_choice_never_becomes_another_tv() {
     let (den, hall) = (tv("Den", &[A]), tv("Hall", &[B]));
-    let (fake, tvs) = start(&[den.clone()], Some(&hall));
+    let (fake, tvs, _folder) = start(&[den.clone()], Some(&hall));
     assert_eq!((active(&tvs), loaded(&tvs)), (None, Err(Failure::TvGone)));
     fake.set(&[den.clone(), unpaired("Hall", &[B])]);
     assert_eq!(loaded(&tvs), Err(Failure::NotPaired));
@@ -125,6 +145,76 @@ fn a_missing_or_unclear_choice_never_becomes_another_tv() {
     assert_eq!(loaded(&tvs), Ok(hall.id));
 }
 
+#[test]
+fn a_tv_in_both_places_shows_once_with_its_own_pairing() {
+    let (fake, tvs, _folder) = start(&[tv("Den", &[A, B]), tv("Hall", &[C])], None);
+    assert_eq!(key(&tvs).as_deref(), Ok("theirs"));
+    // Chosen while it was only in the other source, and with one address less.
+    let before = tvs.active().unwrap();
+    tvs.select(&before.id);
+    tvs.switch();
+    let id = tvs.save("Den", own("ours", &[A])).unwrap();
+    let list = tvs.list().unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(list[0].own && !list[1].own);
+    // The TV's other network adapter came along.
+    assert_eq!(list[0].macs, [A, B]);
+    assert_eq!(list[0].id, before.id);
+    assert_eq!(key(&tvs).as_deref(), Ok("ours"));
+    // It does not need the other source at all.
+    for absent in [true, false] {
+        if absent {
+            fake.set(&[]);
+        } else {
+            fake.break_it();
+        }
+        assert_eq!(tvs.list().unwrap().len(), 1);
+        assert_eq!(key(&tvs).as_deref(), Ok("ours"));
+    }
+    // Forgetting LGKeys' pairing leaves the other one.
+    fake.set(&[tv("Den", &[A, B])]);
+    assert_eq!(tvs.forget(&id), Ok(true));
+    assert_eq!(key(&tvs).as_deref(), Ok("theirs"));
+    assert_eq!(tvs.forget(&id), Ok(false));
+}
+
+#[test]
+fn one_unreadable_source_does_not_hide_the_other() {
+    let (fake, tvs, folder) = start(&[tv("Den", &[A])], None);
+    std::fs::create_dir(folder.0.join("LGKeys")).unwrap();
+    std::fs::write(folder.file(), "{").unwrap();
+    assert_eq!(active(&tvs).as_deref(), Some("Den"));
+    assert_eq!(key(&tvs).as_deref(), Ok("theirs"));
+    // The chosen TV may be in the damaged file, so say that and not that it is gone.
+    tvs.select("020000000002");
+    tvs.switch();
+    assert_eq!(key(&tvs), Err(Failure::Damaged));
+    fake.set(&[]);
+    assert_eq!(tvs.list(), Err(Failure::Damaged));
+    fake.break_it();
+    std::fs::remove_file(folder.file()).unwrap();
+    assert_eq!(tvs.list(), Err(Failure::Unavailable));
+}
+
+#[test]
+fn rejects_unusable_or_malformed_hardware_addresses() {
+    for invalid in [
+        "000000000000",
+        "ffffffffffff",
+        "010000000000",
+        "0200000000",
+        "02:00-00:00:00:00",
+        "02_00_00_00_00_00",
+        "02:00:00:00:00:xx",
+        "02:00:00:00:00:+1",
+        "0200000000é",
+    ] {
+        assert!(parse_mac(invalid).is_none());
+    }
+    assert_eq!(parse_mac("02-00-00-00-00-Ab"), Some([2, 0, 0, 0, 0, 0xab]));
+    assert_eq!(mac_text(&[2, 0, 0, 0, 0, 0xab]), "02:00:00:00:00:AB");
+}
+
 // Every call the worker makes, with the TV it went to.
 type Calls = Rc<RefCell<Vec<String>>>;
 
@@ -132,10 +222,9 @@ struct Dial(Tvs, Calls);
 struct Wire(String, Calls);
 
 impl Connector for Dial {
-    type Session = Wire;
-    fn connect(&mut self, _: Instant) -> Result<Option<Wire>, Failure> {
+    fn connect(&mut self, _: Instant) -> Result<Box<dyn backend::Tv>, Failure> {
         let (id, _) = self.0.load()?;
-        Ok(Some(Wire(id, self.1.clone())))
+        Ok(Box::new(Wire(id, self.1.clone())))
     }
     fn switch(&mut self) -> bool {
         self.0.switch()
@@ -172,26 +261,13 @@ impl backend::Tv for Lent<'_> {
     }
 }
 
-struct NoTool;
-impl backend::Tv for NoTool {
-    fn read(&mut self, _: Instant) -> Result<u8, Failure> {
-        panic!("fallback used")
-    }
-    fn set(&mut self, _: u8, _: Instant) -> Result<(), Failure> {
-        panic!("fallback used")
-    }
-    fn model(&mut self, _: Instant) -> Result<String, Failure> {
-        panic!("fallback used")
-    }
-}
-
 #[test]
 fn switching_drops_queued_changes_and_waits_for_the_worker() {
     let (den, hall) = (tv("Den", &[A]), tv("Hall", &[B]));
-    let (_, tvs) = start(&[den.clone(), hall.clone()], None);
+    let (_, tvs, _folder) = start(&[den.clone(), hall.clone()], None);
     let calls = Calls::default();
-    let mut tv = Backend::new(Dial(tvs.clone(), calls.clone()), NoTool);
-    let deadline = || Instant::now() + std::time::Duration::from_secs(5);
+    let mut tv = Backend::new(Dial(tvs.clone(), calls.clone()));
+    let deadline = || Instant::now() + Duration::from_secs(5);
 
     // Choosing alone changes nothing for a request that is already on its way.
     tvs.select(&hall.id);
