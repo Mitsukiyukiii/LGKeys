@@ -1,0 +1,82 @@
+// Finding and pairing a TV. Cancel, Try again and Pair share the right edge.
+import { Look, Label, Action, Heading, Row } from "./parts.slint";
+
+export enum AddStep { closed, searching, found, none, accept, declined, no-answer, failed }
+
+export struct FoundTv {
+    name: string,
+    ip: string,
+    added: bool,
+}
+
+export component AddTv {
+    in property <AddStep> step;
+    in property <[FoundTv]> found;
+    // The TV being paired.
+    in property <string> name;
+    callback search();
+    callback pair(int);
+    callback retry();
+    callback cancel();
+    property <bool> listing: root.step == AddStep.searching || root.step == AddStep.found;
+
+    Heading {
+        x: 0;
+        y: 0;
+        text: root.step == AddStep.searching ? "Looking for LG TVs…" : "Add TV";
+    }
+
+    // One place for the way out.
+    Action {
+        x: parent.width - self.width;
+        y: 1px;
+        text: "Cancel";
+        clicked => {
+            root.cancel();
+        }
+    }
+
+    if root.listing: Flickable {
+        x: 0;
+        y: 40px;
+        width: parent.width;
+        height: parent.height - self.y;
+        viewport-height: root.found.length * 46px;
+
+        for tv[i] in root.found: Row {
+            y: i * 46px;
+            width: parent.width;
+            label: tv.name;
+            hint: tv.ip;
+
+            Action {
+                text: tv.added ? "Added" : "Pair";
+                enabled: !tv.added;
+                clicked => {
+                    root.pair(i);
+                }
+            }
+        }
+    }
+
+    if !root.listing: Row {
+        y: 40px;
+        width: parent.width;
+        label: root.step == AddStep.none ? "No TV found" : root.step == AddStep.accept ? "Accept the request on " + root.name : root.step == AddStep.declined ? root.name + " declined the request" : root.step == AddStep.no-answer ? "No answer from " + root.name : "Couldn’t pair with " + root.name;
+        hint: root.step == AddStep.none ? "Turn it on and use the same network." : root.step == AddStep.accept ? "Use the TV remote." : "";
+        accessible-role: text;
+        accessible-label: self.label + ". " + self.hint;
+        accessible-live-region: polite;
+
+        if root.step != AddStep.accept: Action {
+            text: root.step == AddStep.none ? "Search again" : "Try again";
+            clicked => {
+                if (root.step == AddStep.none) {
+                    root.search();
+                } else {
+                    root.retry();
+                }
+            }
+        }
+    }
+}

@@ -24,6 +24,8 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
+#[cfg(test)]
+use ui::{AddStep, FoundTv};
 use ui::{Look, PanelWindow, TvOption};
 
 mod logo;

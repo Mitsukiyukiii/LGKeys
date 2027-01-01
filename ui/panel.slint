@@ -3,8 +3,9 @@ import "./fonts/Archivo-Regular.ttf";
 import "./fonts/Archivo-SemiBold.ttf";
 import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
 import { Look, Label, Press, Action, Choice, Dropdown, Link, TvOption, Toggle, Tab, Heading, Row } from "./parts.slint";
+import { AddTv, AddStep, FoundTv } from "./add-tv.slint";
 
-export { Look, TvOption }
+export { Look, TvOption, AddStep, FoundTv }
 
 component Shade inherits Press {
     in property <int> level;
@@ -222,6 +223,10 @@ export component PanelWindow inherits Window {
     in property <string> ip;
     in property <string> mac;
     in property <[TvOption]> tvs;
+    in property <AddStep> add-step;
+    in property <string> adding;
+    in property <[FoundTv]> found;
+    in property <bool> can-add;
     // -1 until one is picked
     in property <int> tv;
     in property <string> connection;
@@ -251,6 +256,10 @@ export component PanelWindow inherits Window {
     callback toggle-sign-in();
     callback choose-appearance(int);
     callback toggle-snap();
+    callback search-tvs();
+    callback pair-tv(int);
+    callback retry-pairing();
+    callback cancel-adding();
     callback choose-tv(int);
     callback open-companion-page();
     callback feedback();
@@ -587,7 +596,7 @@ export component PanelWindow inherits Window {
                 }
             }
 
-            if root.tab == 1: VerticalLayout {
+            if root.tab == 1 && root.add-step == AddStep.closed: VerticalLayout {
                 x: 28px;
                 y: 57px;
                 width: 390px;
@@ -618,7 +627,7 @@ export component PanelWindow inherits Window {
                 }
             }
 
-            if root.tab == 1: VerticalLayout {
+            if root.tab == 1 && root.add-step == AddStep.closed: VerticalLayout {
                 x: 462px;
                 y: 57px;
                 width: 390px;
@@ -647,8 +656,10 @@ export component PanelWindow inherits Window {
 
                         Action {
                             text: "Add TV";
-                            // Not connected until pairing is settled.
-                            enabled: false;
+                            enabled: root.can-add;
+                            clicked => {
+                                root.search-tvs();
+                            }
                         }
 
                         Action {
@@ -662,6 +673,28 @@ export component PanelWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+
+            if root.tab == 1 && root.add-step != AddStep.closed: AddTv {
+                x: 28px;
+                y: 57px;
+                width: 824px;
+                height: 225px;
+                step: root.add-step;
+                found: root.found;
+                name: root.adding;
+                search => {
+                    root.search-tvs();
+                }
+                pair(i) => {
+                    root.pair-tv(i);
+                }
+                retry => {
+                    root.retry-pairing();
+                }
+                cancel => {
+                    root.cancel-adding();
                 }
             }
         }

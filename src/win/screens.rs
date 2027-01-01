@@ -66,6 +66,20 @@ fn draw_all() {
         .unwrap();
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/screens");
     fs::create_dir_all(&folder).unwrap();
+    ui.set_can_add(true);
+    ui.set_adding("Bedroom".into());
+    ui.set_found(ModelRc::new(VecModel::from(
+        [
+            ("Living room", "192.168.1.50", true),
+            ("Bedroom", "192.168.1.51", false),
+        ]
+        .map(|(name, ip, added)| FoundTv {
+            name: name.into(),
+            ip: ip.into(),
+            added,
+        })
+        .to_vec(),
+    )));
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
@@ -80,6 +94,12 @@ fn draw_all() {
         ("settings-dark", false, Status::Ready, 1, 0),
         ("settings-light", true, Status::Ready, 1, 0),
         ("settings-tv", false, Status::Ready, 1, 1),
+        ("add-searching", false, Status::Ready, 1, 1),
+        ("add-found", false, Status::Ready, 1, 1),
+        ("add-none", false, Status::Ready, 1, 1),
+        ("add-accept", false, Status::Ready, 1, 1),
+        ("add-declined", false, Status::Ready, 1, 1),
+        ("add-no-answer", true, Status::Ready, 1, 1),
         ("advanced-dark", false, Status::Ready, 2, 0),
         ("advanced-light", true, Status::Ready, 2, 0),
     ] {
@@ -95,6 +115,15 @@ fn draw_all() {
         ui.set_offline(state == Status::Disconnected);
         ui.set_appearance(if light { 1 } else { 2 });
         ui.set_section(section);
+        ui.set_add_step(match name {
+            "add-searching" => AddStep::Searching,
+            "add-found" => AddStep::Found,
+            "add-none" => AddStep::None,
+            "add-accept" => AddStep::Accept,
+            "add-declined" => AddStep::Declined,
+            "add-no-answer" => AddStep::NoAnswer,
+            _ => AddStep::Closed,
+        });
         ui.set_tab(tab);
         ui.global::<Look>().set_light(light);
         ui.set_logo(mark((22. * scale) as u32, light));
