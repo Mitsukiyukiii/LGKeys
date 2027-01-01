@@ -47,7 +47,7 @@ Successfully signed: D:\a\_temp\smoke.msix
 ::notice::Smoke test passed: the installed package opened its panel.
 all packaging steps finished
 
-LGKeys-0.3.0-portable-x64.zip 5.07 MB
-LGKeys-0.3.0-setup-x64.exe 5.81 MB
-LGKeys-1.0.1.0-x64.msix 5.23 MB
+LGKeys-0.3.0-portable-x64.zip 5.09 MB
+LGKeys-0.3.0-setup-x64.exe 5.83 MB
+LGKeys-1.0.1.0-x64.msix 5.26 MB
 StoreListingLogo-300.png 0.01 MB
