@@ -108,13 +108,13 @@ impl Store {
         let folder = self.folder.display();
         match problem {
             Problem::Missing => format!(
-                "Can’t find your settings folder, {folder}. Changes won’t be saved until it’s back."
+                "Can’t find {folder}. Changes won’t be saved."
             ),
             Problem::Unreadable => {
-                format!("Can’t open your settings in {folder}. Changes won’t be saved for now.")
+                format!("Can’t open the settings in {folder}. Changes won’t be saved.")
             }
             Problem::Damaged => format!(
-                "The settings file in {folder} is damaged, so these are the defaults. Changing one keeps a copy of the old file."
+                "The settings in {folder} are damaged. Using the defaults."
             ),
         }
     }
@@ -151,7 +151,7 @@ impl Store {
         result.map_err(|_| {
             let _ = fs::remove_file(&fresh);
             format!(
-                "Couldn’t save to {}. Changes last until LGKeys closes.",
+                "Couldn’t save to {}.",
                 self.folder.display()
             )
         })

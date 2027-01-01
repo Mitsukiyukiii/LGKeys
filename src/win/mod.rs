@@ -294,7 +294,7 @@ impl App {
     unsafe fn open(&self) {
         if self.store.recover() {
             self.apply_settings();
-            self.note("Your saved settings are back.", false);
+            self.note("Your saved settings are back", false);
         }
         let window = self.ui.window();
         if !window.is_visible() {

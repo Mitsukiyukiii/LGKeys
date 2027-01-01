@@ -226,7 +226,7 @@ export component HotkeysTab {
 
         Row {
             label: "Keys";
-            hint: root.capturing ? "Press them now" : root.current.keys;
+            hint: root.capturing ? "Press keys…" : root.current.keys;
 
             HorizontalLayout {
                 spacing: 8px;
@@ -256,7 +256,7 @@ export component HotkeysTab {
             vertical-alignment: top;
             wrap: word-wrap;
             overflow: elide;
-            text: root.note != "" ? root.note : root.current.free || root.capturing ? "" : "Another app is using these keys.";
+            text: root.note != "" ? root.note : root.current.free || root.capturing ? "" : "In use by another app";
             font-size: 14px;
             color: root.note != "" && !root.note-bad ? Look.mute : Look.bad;
             accessible-role: text;
@@ -276,32 +276,29 @@ export component HotkeysTab {
         }
 
         Row {
-            label: "Save to a file";
-            hint: "Hotkeys, appearance and slider";
+            label: "Settings file";
 
-            Action {
-                text: "Export";
-                clicked => {
-                    root.export-file();
+            HorizontalLayout {
+                spacing: 8px;
+
+                Action {
+                    text: "Import";
+                    clicked => {
+                        root.import-file();
+                    }
+                }
+
+                Action {
+                    text: "Export";
+                    clicked => {
+                        root.export-file();
+                    }
                 }
             }
         }
 
         Row {
-            label: "Load from a file";
-            hint: "Replaces what you have";
-
-            Action {
-                text: "Import";
-                clicked => {
-                    root.import-file();
-                }
-            }
-        }
-
-        Row {
-            label: "Default hotkeys";
-            hint: "Brightness and keys";
+            label: "All hotkeys";
 
             Action {
                 text: "Reset all";

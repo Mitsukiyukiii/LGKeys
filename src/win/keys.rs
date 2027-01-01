@@ -211,9 +211,9 @@ impl App {
         self.apply_settings();
         match result {
             Ok(store::Change::Saved) => self.note(note, false),
-            Ok(store::Change::Recovered) => self.warn(
-                "Your saved settings are back, so LGKeys kept those instead of this change.",
-            ),
+            Ok(store::Change::Recovered) => {
+                self.warn("Your saved settings are back. This change wasn’t kept.")
+            }
             Err(why) => self.warn(&why),
         }
     }
@@ -273,7 +273,7 @@ impl App {
         }
         self.keys.hook.set(Some(hook));
         self.ui.set_capturing(true);
-        self.note("Hold Ctrl or Alt and press a key. Esc cancels.", false);
+        self.note("Esc cancels", false);
         SetTimer(self.hwnd, CAPTURE, 200, None);
     }
 
@@ -330,7 +330,7 @@ impl App {
                     return;
                 };
                 match fs::write(path, shortcuts::to_json(&self.store.get())) {
-                    Ok(()) => self.note("Settings exported.", false),
+                    Ok(()) => self.note("Settings exported", false),
                     Err(_) => self.note("Couldn’t save the file there.", true),
                 }
             }
@@ -339,19 +339,19 @@ impl App {
                     return;
                 };
                 match store::read_file(&path, &self.store.get()) {
-                    Ok(settings) => self.use_settings(settings, "Settings imported."),
+                    Ok(settings) => self.use_settings(settings, "Settings imported"),
                     Err(why) => self.note(&why, true),
                 }
             }
             RESET => {
                 let answer = MessageBoxW(
                     owner,
-                    w!("Put every hotkey back to its default brightness and keys?"),
+                    w!("Reset all hotkeys?"),
                     w!("LGKeys"),
                     MB_OKCANCEL | MB_ICONQUESTION,
                 );
                 if answer == IDOK {
-                    self.use_hotkeys(shortcuts::defaults(), "All hotkeys are back to default.");
+                    self.use_hotkeys(shortcuts::defaults(), "Hotkeys reset");
                 }
             }
             _ => {}
