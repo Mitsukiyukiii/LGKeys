@@ -1,28 +1,28 @@
-exit 0, 17 s
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.43s
+exit 0, 20 s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.91s
      Running unittests src\main.rs (target\debug\build\LGKeys/fff82b560adf3788\out\LGKeys-fff82b560adf3788.exe)
 
 running 41 tests
+test backend::tests::invalid_and_expired_requests_never_connect ... ok
+test backend::tests::failed_read_reports_the_fallback_error ... ok
 test backend::tests::changed_identity_blocks_existing_session_and_cli ... ok
 test backend::tests::idle_socket_is_probed_before_choosing_the_write_route ... ok
-test backend::tests::failed_read_reports_the_fallback_error ... ok
-test backend::tests::invalid_and_expired_requests_never_connect ... ok
-test backend::tests::unavailable_before_write_uses_cli_until_cooldown_ends ... ok
 test backend::tests::one_session_serves_reads_writes_and_model ... ok
 test backend::tests::uncertain_write_is_verified_without_resending ... ok
-test companion::tests::alias_blocks_both_routes_even_when_direct_is_unavailable ... ok
+test backend::tests::unavailable_before_write_uses_cli_until_cooldown_ends ... ok
 test companion::tests::malformed_or_incompatible_settings_are_cli_only ... ok
+test companion::tests::alias_blocks_both_routes_even_when_direct_is_unavailable ... ok
+test companion::sync::tests::refuses_invalid_or_ambiguous_configuration ... ok
 test companion::tests::reads_only_the_selected_pairing ... ok
 test direct::tests::direct_read_only ... ignored, requires a paired, powered-on Device1 on this LAN
 test companion::tests::rejects_unusable_or_malformed_hardware_addresses ... ok
-test companion::sync::tests::refuses_invalid_or_ambiguous_configuration ... ok
 test recovery::tests::live_saved_address_needs_no_discovery_and_expiry_does_no_io ... ok
 test recovery::tests::only_webos_search_responses_can_supply_hints ... ok
 test recovery::tests::failed_endpoint_check_blocks_both_config_mutation_and_cli ... ok
-test recovery::tests::read_only_validation_does_not_persist_a_move ... ok
 test recovery::tests::recover_cold_cache_and_reassigned_lease_but_refuse_stale_or_ambiguous_matches ... ok
-test recovery::tests::registration_updates_the_address_and_preserves_the_socket ... ok
+test recovery::tests::read_only_validation_does_not_persist_a_move ... ok
 test companion::sync::tests::only_the_verified_ip_changes_and_stale_snapshots_are_rejected ... ok
+test recovery::tests::registration_updates_the_address_and_preserves_the_socket ... ok
 test tests::accept_only_valid_readback ... ok
 test tests::all_us_keys_map_to_the_requested_levels ... ok
 test tests::disconnect_ignores_late_replies_and_reconnect_starts_clean ... ok
@@ -37,13 +37,13 @@ test webos::tests::closes_only_the_matching_alert_and_writes_only_backlight ... 
 test webos::tests::invalid_or_missing_replies_never_resend_a_write ... ok
 test webos::tests::reads_only_matching_settings_and_model_replies ... ok
 test webos::tests::rejects_invalid_readbacks_and_errors ... ok
+test recovery::tests::uncertain_write_then_move_verifies_by_cli_without_a_second_write ... ok
 test webos::tests::rejects_non_integer_levels_and_malformed_fields ... ok
 test webos::tests::requires_existing_registration ... ok
-test recovery::tests::uncertain_write_then_move_verifies_by_cli_without_a_second_write ... ok
 test win::logo::tests::the_mark_is_symmetrical_with_clear_corners ... ok
 test recovery::tests::stale_cached_hint_cannot_suppress_discovery ... ok
 test win::screens::every_state_of_the_window_draws ... ok
 test recovery::tests::a_repeated_arp_request_still_finds_a_live_or_moved_tv ... ok
 
-test result: ok. 40 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.62s
+test result: ok. 40 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.61s
 

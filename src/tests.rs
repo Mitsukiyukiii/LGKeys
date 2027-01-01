@@ -247,16 +247,10 @@ fn worker_coalesces_writes_and_waits_for_an_actual_match() {
 #[test]
 fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     let mut p = Panel::new();
-    assert_eq!(
-        (p.connection(), p.say()),
-        ("Connecting…", String::new())
-    );
+    assert_eq!((p.connection(), p.say()), ("Connecting…", String::new()));
     let r = p.request(None);
     p.finish(r.revision, Ok(40));
-    assert_eq!(
-        (p.connection(), p.say()),
-        ("Connected", String::new())
-    );
+    assert_eq!((p.connection(), p.say()), ("Connected", String::new()));
     assert!(!p.status.retry());
     let r = p.request(Some(60));
     assert_eq!(p.say(), "");

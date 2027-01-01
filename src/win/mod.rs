@@ -97,14 +97,7 @@ fn mark(size: u32, light: bool) -> Image {
 }
 
 unsafe fn browse(url: PCWSTR) {
-    ShellExecuteW(
-        null_mut(),
-        w!("open"),
-        url,
-        null(),
-        null(),
-        SW_SHOWNORMAL,
-    );
+    ShellExecuteW(null_mut(), w!("open"), url, null(), null(), SW_SHOWNORMAL);
 }
 
 unsafe fn work_area(monitor: HMONITOR) -> RECT {
