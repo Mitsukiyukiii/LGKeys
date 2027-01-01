@@ -62,7 +62,7 @@ var
   CompanionPage: TInputOptionWizardPage;
   SettingsPage: TInputDirWizardPage;
   OldSettings: String;
-  MoveSignIn: Boolean;
+  MoveSignIn, CompanionFailed: Boolean;
 
 function CompanionMissing: Boolean;
 begin
@@ -171,7 +171,10 @@ begin
   if (CurStep = ssPostInstall) and CompanionMissing then
   begin
     if CompanionWanted then
+    begin
       InstallCompanion;
+      CompanionFailed := CompanionMissing;
+    end;
     if CompanionMissing then
       Log('LGTV Companion is not installed. Get it from {#CompanionUrl}');
   end;
@@ -180,7 +183,10 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpFinished then
-    if CompanionMissing then
+    if CompanionFailed then
+      WizardForm.FinishedLabel.Caption := 'LGKeys is installed, but LGTV Companion could not be installed. ' +
+        'LGKeys cannot control your TV without it. You can get it from its download page and pair your TV there.'
+    else if CompanionMissing then
       WizardForm.FinishedLabel.Caption := 'LGKeys is installed, but LGTV Companion is not. ' +
         'LGKeys cannot control your TV until you install LGTV Companion and pair your TV there.'
     else

@@ -75,11 +75,13 @@ function Answer-Box($Box, [string] $Answer) {
     Press-Button $button
 }
 
-# Clicks through the real wizard the way a person would. Returns the page titles.
+# Clicks through the real wizard the way a person would. Returns the page names and
+# leaves the words on each page in $script:wizard. Setup must always exit with 0.
 function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [bool] $Companion = $true, [string] $Refused) {
     $byClass = New-Object Windows.Automation.PropertyCondition $automation::ClassNameProperty, 'TWizardForm'
     $p = Start-Process $setup "/LOG=`"$log`"" -PassThru
     $pages = @()
+    $script:wizard = @()
     $last = ''
     $text = ''
     for ($i = 0; $i -lt 800 -and -not $p.HasExited; $i++) {
@@ -120,6 +122,8 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [bool]
             }
             Start-Sleep -Milliseconds 300
             $pages += $page
+            $labels = ($shown | Where-Object { $_.Current.ClassName -eq 'TNewStaticText' } | ForEach-Object { $_.Current.Name }) -join ' / '
+            $script:wizard += "$($pages.Count). $page [$($next.Current.Name)] $labels"
             Save-Picture "$Name-$($pages.Count)-$page"
             # The same page can come back unchanged, so remember what was on it.
             $last = $text

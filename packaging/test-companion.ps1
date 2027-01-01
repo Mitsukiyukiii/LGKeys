@@ -39,7 +39,8 @@ Use-Wizard 'declined' -Companion $false | Out-Null
 Assert ((Get-Companion) -eq 'none') 'Declining still installed LGTV Companion'
 Assert ((Get-Content $log -Raw) -notmatch 'winget (exited|could)') 'Declining still ran winget'
 Uninstall-Quietly
-Write-Output 'PASS declined in the wizard: LGKeys installed, winget not run'
+Write-Output 'PASS declined in the wizard: LGKeys installed, exit code 0, winget not run'
+Write-Output $wizard
 
 # Without its package source winget starts and then fails.
 & $winget source remove --name winget --disable-interactivity | Out-Host
@@ -48,8 +49,11 @@ Assert ((Get-Companion) -eq 'none') 'LGTV Companion was installed without a pack
 $code = [regex]::Match((Get-Content $log -Raw), 'winget exited with code (-?\d+)').Groups[1].Value
 Assert ($code -and $code -ne '0') "Expected winget to fail, got '$code'"
 Uninstall-Quietly
+Use-Wizard 'failed' | Out-Null
+Assert ($wizard[-1] -match 'LGTV Companion could not be installed') "The last page does not mention the failure: $($wizard[-1])"
+Uninstall-Quietly
 & $winget source reset --force --disable-interactivity | Out-Host
-Write-Output "PASS winget failed (code $code): LGKeys still installed"
+Write-Output "PASS winget failed (code $code): LGKeys still installed, exit code 0"
 
 Rename-Item $winget 'winget.off'
 try { Install-Quietly @('/INSTALLCOMPANION') }
@@ -66,6 +70,10 @@ Assert ($before -like '5.7.0|Running|*') "LGTV Companion 5.7.0 did not install: 
 Install-Quietly @('/INSTALLCOMPANION')
 Assert ((Get-Companion) -eq $before) "Setup changed the installed LGTV Companion: $(Show-Companion (Get-Companion))"
 Assert ((Get-Content $log -Raw) -notmatch 'winget (exited|could)') 'Setup ran winget although LGTV Companion was there'
+$pages = Use-Wizard 'present'
+Assert ($pages -notcontains 'companion') 'The wizard offered LGTV Companion although it was there'
+Assert ((Get-Companion) -eq $before) 'The wizard changed the installed LGTV Companion'
+Write-Output $wizard
 $words = Read-Panel $app 'panel-not-paired'
 Assert ($words -match 'No TV paired in LGTV Companion' -and $words -match 'Open Companion') "LGKeys does not say that no TV is paired: $words"
 # Stands in for a saved pairing. The service reads it only when it starts.
