@@ -252,7 +252,10 @@ export component HotkeysTab {
         }
 
         Label {
-            height: 40px;
+            height: 54px;
+            vertical-alignment: top;
+            wrap: word-wrap;
+            overflow: elide;
             text: root.note != "" ? root.note : root.current.free || root.capturing ? "" : "Another app is using these keys.";
             font-size: 14px;
             color: root.note != "" && !root.note-bad ? Look.mute : Look.bad;
@@ -274,7 +277,7 @@ export component HotkeysTab {
 
         Row {
             label: "Save to a file";
-            hint: "Hotkeys and appearance";
+            hint: "Hotkeys, appearance and slider";
 
             Action {
                 text: "Export";

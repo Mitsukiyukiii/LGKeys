@@ -1,12 +1,13 @@
-//! Per-user choices: start at sign-in, appearance and the slider.
+//! Start at sign-in, and what Windows and older versions say about the appearance.
 use super::*;
+use crate::shortcuts::{Appearance, Settings};
 use std::os::windows::ffi::OsStrExt;
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NAME: PCWSTR = w!("LGKeys");
 const OWN: PCWSTR = w!("Software\\LGKeys");
 const LIGHT: PCWSTR = w!("LightAppearance");
-const SNAP: PCWSTR = w!("SnapSlider");
+
 const WINDOWS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
 unsafe fn flag(key: PCWSTR, name: PCWSTR) -> Option<bool> {
@@ -24,54 +25,24 @@ unsafe fn flag(key: PCWSTR, name: PCWSTR) -> Option<bool> {
     (code == ERROR_SUCCESS).then_some(value != 0)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Appearance {
-    System,
-    Light,
-    Dark,
-}
+// Version 0.3.0 kept the appearance here. It only matters until there is a file.
+pub(super) unsafe fn from_registry() -> Settings {
+    Settings {
+        appearance: match flag(OWN, LIGHT) {
+            None => Appearance::System,
+            Some(true) => Appearance::Light,
+            Some(false) => Appearance::Dark,
+        },
 
-pub(super) unsafe fn appearance() -> Appearance {
-    match flag(OWN, LIGHT) {
-        None => Appearance::System,
-        Some(true) => Appearance::Light,
-        Some(false) => Appearance::Dark,
+        ..Default::default()
     }
-}
-
-unsafe fn set_flag(name: PCWSTR, on: bool) {
-    let value = u32::from(on);
-    RegSetKeyValueW(
-        HKEY_CURRENT_USER,
-        OWN,
-        name,
-        REG_DWORD,
-        (&value as *const u32).cast(),
-        size_of::<u32>() as u32,
-    );
-}
-
-pub(super) unsafe fn snap() -> bool {
-    flag(OWN, SNAP).unwrap_or(false)
-}
-
-pub(super) unsafe fn set_snap(on: bool) {
-    set_flag(SNAP, on);
 }
 
 // What the window shows now.
-pub(super) unsafe fn light() -> bool {
-    match appearance() {
+pub(super) unsafe fn light(choice: Appearance) -> bool {
+    match choice {
         Appearance::System => flag(WINDOWS, w!("AppsUseLightTheme")).unwrap_or(false),
         choice => choice == Appearance::Light,
-    }
-}
-
-pub(super) unsafe fn set_appearance(choice: Appearance) {
-    if choice == Appearance::System {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, OWN, LIGHT);
-    } else {
-        set_flag(LIGHT, choice == Appearance::Light);
     }
 }
 

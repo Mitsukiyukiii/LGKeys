@@ -27,7 +27,9 @@ By default, hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For mini
 
 **Ctrl + Alt + plus** and **Ctrl + Alt + minus** move the brightness by 10. Quick taps add up, and the TV only gets the last value.
 
-**Settings → Hotkeys** changes the brightness and the keys of each one, and **Reset** puts either back. Keys need Ctrl, Alt or Win, except F13 to F24, which work alone. **Export** saves your hotkeys and appearance to a JSON file you can share or import on another PC. The file holds nothing about your TV, its address or its pairing.
+**Settings → Hotkeys** changes the brightness and the keys of each one, and **Reset** puts either back. Keys need Ctrl, Alt or Win, except F13 to F24, which work alone. **Export** saves your hotkeys, appearance and slider choice to a JSON file you can share or import on another PC.
+
+LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the folder you chose during setup. Neither file holds anything about your TV, its address or its pairing. If a folder you chose goes missing, LGKeys says so and uses the defaults without saving until it is back.
 
 ## TV connection
 

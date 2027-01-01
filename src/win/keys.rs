@@ -1,13 +1,12 @@
 //! Registers the hotkeys with Windows, lets a person change them, and exports and
 //! imports the settings.
 use super::*;
-use crate::shortcuts::{self, Combo, Hotkeys, Kind, ALT, CTRL, SHIFT, WIN};
+use crate::shortcuts::{self, Combo, Hotkeys, Kind, Settings, ALT, CTRL, SHIFT, WIN};
 use std::fs;
 use windows_sys::Win32::{System::Threading::GetCurrentThreadId, UI::Controls::Dialogs::*};
 
 const BASE: i32 = 0x4700;
-const OWN: PCWSTR = w!("Software\\LGKeys");
-const SAVED: PCWSTR = w!("Hotkeys");
+
 // Separate taps of up and down are slower than arrow keys or a drag.
 pub(super) const STEP_PAUSE: u32 = 400;
 // The window hears these after Slint is done with the click that caused them.
@@ -17,46 +16,13 @@ pub(super) const CAPTURE: usize = 20;
 const EXPORT: usize = 1;
 const IMPORT: usize = 2;
 const RESET: usize = 3;
-const HOTKEYS_TAB: i32 = 2;
-const LARGEST_FILE: u64 = 64 * 1024;
+pub(super) const HOTKEYS_TAB: i32 = 2;
 
+#[derive(Default)]
 pub(super) struct Keys {
-    hotkeys: Cell<Hotkeys>,
     // One bit for each hotkey Windows gave us.
     held: Cell<u32>,
-    hook: Cell<HHOOK>,
-}
-
-unsafe fn load() -> Hotkeys {
-    let mut text = vec![0u16; 16 * 1024];
-    let mut bytes = (text.len() * 2) as u32;
-    let code = RegGetValueW(
-        HKEY_CURRENT_USER,
-        OWN,
-        SAVED,
-        RRF_RT_REG_SZ,
-        null_mut(),
-        text.as_mut_ptr().cast(),
-        &mut bytes,
-    );
-    if code != ERROR_SUCCESS {
-        return shortcuts::defaults();
-    }
-    let length = (bytes as usize / 2).saturating_sub(1);
-    shortcuts::from_json(&String::from_utf16_lossy(&text[..length]))
-        .map_or_else(|_| shortcuts::defaults(), |saved| saved.hotkeys)
-}
-
-unsafe fn save(hotkeys: &Hotkeys) -> bool {
-    let text = wide(&shortcuts::to_json(hotkeys, None));
-    RegSetKeyValueW(
-        HKEY_CURRENT_USER,
-        OWN,
-        SAVED,
-        REG_SZ,
-        text.as_ptr().cast(),
-        (text.len() * 2) as u32,
-    ) == ERROR_SUCCESS
+    hook: Cell<Option<HHOOK>>,
 }
 
 // What this keyboard prints on a key whose place depends on the language.
@@ -161,24 +127,7 @@ unsafe fn ask_file(owner: HWND, saving: bool) -> Option<PathBuf> {
     (chosen != 0).then(|| std::ffi::OsString::from_wide(&path[..length]).into())
 }
 
-fn read_settings(path: &Path) -> Result<shortcuts::Saved, String> {
-    let unreadable = |_| "Couldn’t read that file.".to_string();
-    if fs::metadata(path).map_err(unreadable)?.len() > LARGEST_FILE {
-        return Err("This isn’t an LGKeys settings file.".into());
-    }
-    let bytes = fs::read(path).map_err(unreadable)?;
-    shortcuts::from_json(&String::from_utf8_lossy(&bytes))
-}
-
 impl Keys {
-    pub(super) unsafe fn new() -> Self {
-        Self {
-            hotkeys: Cell::new(load()),
-            held: Cell::new(0),
-            hook: Cell::new(null_mut()),
-        }
-    }
-
     pub(super) fn all_free(&self) -> bool {
         self.held.get().count_ones() as usize == shortcuts::COUNT
     }
@@ -197,25 +146,19 @@ impl App {
     pub(super) unsafe fn hold_keys(&self) {
         self.release_keys();
         let mut held = 0;
-        for (i, hotkey) in self.keys.hotkeys.get().iter().enumerate() {
+        for (i, hotkey) in self.store.get().hotkeys.iter().enumerate() {
             let mods = u32::from(hotkey.combo.mods) | MOD_NOREPEAT;
             if RegisterHotKey(self.hwnd, BASE + i as i32, mods, hotkey.combo.key) != 0 {
                 held |= 1 << i;
             }
         }
         self.keys.held.set(held);
-        self.show_keys();
-    }
-
-    fn show_keys(&self) {
-        let keys = &self.keys;
-        self.ui
-            .set_hotkeys(views(&keys.hotkeys.get(), keys.held.get()));
+        self.ui.set_hotkeys(views(&self.store.get().hotkeys, held));
     }
 
     pub(super) unsafe fn hotkey(&self, id: usize) {
         let index = id.wrapping_sub(BASE as usize);
-        let Some(hotkey) = self.keys.hotkeys.get().get(index).copied() else {
+        let Some(hotkey) = self.store.get().hotkeys.get(index).copied() else {
             return;
         };
         match hotkey.kind {
@@ -248,7 +191,7 @@ impl App {
         }
     }
 
-    fn note(&self, text: &str, bad: bool) {
+    pub(super) fn note(&self, text: &str, bad: bool) {
         self.ui.set_hotkey_note(text.into());
         self.ui.set_hotkey_note_bad(bad);
     }
@@ -257,19 +200,43 @@ impl App {
         (self.ui.get_hotkey().max(0) as usize).min(shortcuts::COUNT - 1)
     }
 
-    unsafe fn use_hotkeys(&self, hotkeys: Hotkeys, note: &str) {
-        self.keys.hotkeys.set(hotkeys);
+    pub(super) unsafe fn apply_settings(&self) {
         self.hold_keys();
-        if save(&hotkeys) {
-            self.note(note, false);
-        } else {
-            self.note("This works now, but Windows couldn’t save it.", true);
+        self.restyle();
+    }
+
+    pub(super) unsafe fn use_settings(&self, settings: Settings, note: &str) {
+        self.stop_capture();
+        let result = self.store.change(settings);
+        self.apply_settings();
+        match result {
+            Ok(store::Change::Saved) => self.note(note, false),
+            Ok(store::Change::Recovered) => self.warn(
+                "Your saved settings are back, so LGKeys kept those instead of this change.",
+            ),
+            Err(why) => self.warn(&why),
+        }
+    }
+
+    unsafe fn use_hotkeys(&self, hotkeys: Hotkeys, note: &str) {
+        let settings = Settings {
+            hotkeys,
+            ..self.store.get()
+        };
+        self.use_settings(settings, note);
+    }
+
+    // The note is on the Hotkeys tab, so say it in a box anywhere else.
+    unsafe fn warn(&self, why: &str) {
+        self.note(why, true);
+        if self.ui.get_tab() != HOTKEYS_TAB {
+            error(why);
         }
     }
 
     unsafe fn change_amount(&self, amount: i32) {
         self.stop_capture();
-        let mut hotkeys = self.keys.hotkeys.get();
+        let mut hotkeys = self.store.get().hotkeys;
         let hotkey = &mut hotkeys[self.selected()];
         let Some(amount) = u8::try_from(amount).ok().filter(|&v| hotkey.allows(v)) else {
             return;
@@ -281,7 +248,7 @@ impl App {
     }
 
     unsafe fn change_keys(&self, combo: Combo) {
-        let mut hotkeys = self.keys.hotkeys.get();
+        let mut hotkeys = self.store.get().hotkeys;
         match shortcuts::assign(&mut hotkeys, self.selected(), combo) {
             Ok(()) => self.use_hotkeys(hotkeys, ""),
             Err(why) => self.note(&why, true),
@@ -304,20 +271,19 @@ impl App {
             self.hold_keys();
             return self.note("Windows wouldn’t let LGKeys listen for keys.", true);
         }
-        self.keys.hook.set(hook);
+        self.keys.hook.set(Some(hook));
         self.ui.set_capturing(true);
         self.note("Hold Ctrl or Alt and press a key. Esc cancels.", false);
         SetTimer(self.hwnd, CAPTURE, 200, None);
     }
 
     fn capturing(&self) -> bool {
-        !self.keys.hook.get().is_null()
+        self.keys.hook.get().is_some()
     }
 
     pub(super) unsafe fn stop_capture(&self) {
         KillTimer(self.hwnd, CAPTURE);
-        let hook = self.keys.hook.replace(null_mut());
-        if !hook.is_null() {
+        if let Some(hook) = self.keys.hook.take() {
             UnhookWindowsHookEx(hook);
             self.ui.set_capturing(false);
             self.note("", false);
@@ -363,13 +329,7 @@ impl App {
                 let Some(path) = ask_file(owner, true) else {
                     return;
                 };
-                let appearance = match settings::appearance() {
-                    settings::Appearance::System => "system",
-                    settings::Appearance::Light => "light",
-                    settings::Appearance::Dark => "dark",
-                };
-                let text = shortcuts::to_json(&self.keys.hotkeys.get(), Some(appearance));
-                match fs::write(path, text) {
+                match fs::write(path, shortcuts::to_json(&self.store.get())) {
                     Ok(()) => self.note("Settings exported.", false),
                     Err(_) => self.note("Couldn’t save the file there.", true),
                 }
@@ -378,18 +338,8 @@ impl App {
                 let Some(path) = ask_file(owner, false) else {
                     return;
                 };
-                match read_settings(&path) {
-                    Ok(saved) => {
-                        if let Some(name) = saved.appearance {
-                            settings::set_appearance(match name.as_str() {
-                                "light" => settings::Appearance::Light,
-                                "dark" => settings::Appearance::Dark,
-                                _ => settings::Appearance::System,
-                            });
-                            self.restyle();
-                        }
-                        self.use_hotkeys(saved.hotkeys, "Settings imported.");
-                    }
+                match store::read_file(&path, &self.store.get()) {
+                    Ok(settings) => self.use_settings(settings, "Settings imported."),
                     Err(why) => self.note(&why, true),
                 }
             }

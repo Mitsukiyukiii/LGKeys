@@ -33,6 +33,7 @@ mod package;
 #[cfg(test)]
 mod screens;
 mod settings;
+mod store;
 mod tray;
 
 // packaging/installer.iss finds the running app by this class name.
@@ -58,6 +59,7 @@ struct App {
     taskbar_created: u32,
     has_icon: Cell<bool>,
     keys: keys::Keys,
+    store: store::Store,
     panel: RefCell<Panel>,
     tx: mpsc::Sender<Request>,
     events: mpsc::Receiver<Event>,
@@ -226,8 +228,10 @@ impl App {
     }
 
     unsafe fn restyle(&self) {
-        self.ui.set_appearance(settings::appearance() as i32);
-        self.look(settings::light());
+        let choices = self.store.get();
+        self.ui.set_appearance(choices.appearance as i32);
+        self.ui.set_snap(choices.snap);
+        self.look(settings::light(choices.appearance));
     }
 
     fn look(&self, light: bool) {
@@ -288,6 +292,10 @@ impl App {
     }
 
     unsafe fn open(&self) {
+        if self.store.recover() {
+            self.apply_settings();
+            self.note("Your saved settings are back.", false);
+        }
         let window = self.ui.window();
         if !window.is_visible() {
             self.ui.set_at_sign_in(settings::at_sign_in());
@@ -415,16 +423,18 @@ impl App {
             ui.on_resized(|settings| self.resized(settings));
             ui.on_toggle_sign_in(|| self.toggle_sign_in());
             ui.on_choose_appearance(|choice| {
-                settings::set_appearance(match choice {
-                    1 => settings::Appearance::Light,
-                    2 => settings::Appearance::Dark,
-                    _ => settings::Appearance::System,
-                });
-                self.restyle();
+                let mut choices = self.store.get();
+                choices.appearance = match choice {
+                    1 => shortcuts::Appearance::Light,
+                    2 => shortcuts::Appearance::Dark,
+                    _ => shortcuts::Appearance::System,
+                };
+                self.use_settings(choices, "");
             });
             ui.on_toggle_snap(|| {
-                settings::set_snap(!settings::snap());
-                self.ui.set_snap(settings::snap());
+                let mut choices = self.store.get();
+                choices.snap = !choices.snap;
+                self.use_settings(choices, "");
             });
             ui.on_suggest(|| {
                 ShellExecuteW(
@@ -526,13 +536,15 @@ pub fn run() -> Result<(), String> {
             let tv = backend::Backend::new(direct::Companion::new(config), backend::Cli(&exe));
             worker(tv, rx, post);
         });
+        let (store, problem) = store::Store::open();
         let a: &'static App = Box::leak(Box::new(App {
             hwnd,
             ui,
             icon: Cell::new(icon),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             has_icon: Cell::new(false),
-            keys: keys::Keys::new(),
+            keys: keys::Keys::default(),
+            store,
             panel: RefCell::new(Panel::new()),
             tx,
             events,
@@ -541,13 +553,16 @@ pub fn run() -> Result<(), String> {
         }));
         APP.with(|slot| slot.set(Some(a)));
         a.connect();
-        a.hold_keys();
-        a.restyle();
-        a.ui.set_snap(settings::snap());
+        a.apply_settings();
         a.sync();
         a.has_icon.set(a.notify(NIM_ADD));
         let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
-        if !quiet || !a.has_icon.get() || !a.keys.all_free() {
+        if let Some(why) = &problem {
+            a.ui.set_section(1);
+            a.ui.set_tab(keys::HOTKEYS_TAB);
+            a.note(why, true);
+        }
+        if !quiet || !a.has_icon.get() || !a.keys.all_free() || problem.is_some() {
             a.open();
         }
         slint::run_event_loop_until_quit().map_err(|e| format!("The LGKeys window stopped: {e}"))

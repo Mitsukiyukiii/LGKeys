@@ -1,4 +1,4 @@
-//! The hotkeys a person can change, and the JSON they are saved and shared as.
+//! The settings a person can change, and the JSON they are saved and shared as.
 //! Nothing about the TV or its pairing belongs in that file.
 use super::{value, KEYS};
 use json::{object, JsonValue};
@@ -191,10 +191,42 @@ pub fn assign(hotkeys: &mut Hotkeys, index: usize, combo: Combo) -> Result<(), S
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+const APPEARANCES: [(Appearance, &str); 3] = [
+    (Appearance::System, "system"),
+    (Appearance::Light, "light"),
+    (Appearance::Dark, "dark"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub hotkeys: Hotkeys,
+    pub appearance: Appearance,
+    pub snap: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            hotkeys: defaults(),
+            appearance: Appearance::default(),
+            snap: false,
+        }
+    }
+}
+
 const FORMAT: u32 = 1;
 
-pub fn to_json(hotkeys: &Hotkeys, appearance: Option<&str>) -> String {
-    let list: Vec<JsonValue> = hotkeys
+pub fn to_json(settings: &Settings) -> String {
+    let list: Vec<JsonValue> = settings
+        .hotkeys
         .iter()
         .map(|h| {
             let mut entry = JsonValue::new_object();
@@ -203,23 +235,24 @@ pub fn to_json(hotkeys: &Hotkeys, appearance: Option<&str>) -> String {
             entry
         })
         .collect();
-    let mut root = object! { app: "LGKeys", format: FORMAT };
-    if let Some(name) = appearance {
-        root["appearance"] = name.into();
-    }
-    // A list, so later versions can hold several sets of hotkeys.
-    root["profiles"] = json::array![object! { name: "Default", hotkeys: list }];
+    let appearance = APPEARANCES
+        .iter()
+        .find(|(choice, _)| *choice == settings.appearance)
+        .map(|(_, name)| *name);
+    let root = object! {
+        app: "LGKeys",
+        format: FORMAT,
+        appearance: appearance,
+        snapSlider: settings.snap,
+        // A list, so later versions can hold several sets of hotkeys.
+        profiles: [{ name: "Default", hotkeys: list }],
+    };
     json::stringify_pretty(root, 2)
 }
 
-#[derive(Debug, PartialEq)]
-pub struct Saved {
-    pub hotkeys: Hotkeys,
-    pub appearance: Option<String>,
-}
-
-/// Accept a whole valid file or nothing, so an import can't half apply.
-pub fn from_json(text: &str) -> Result<Saved, String> {
+/// Accept a whole valid file or nothing, so an import can't half apply. Choices the
+/// file leaves out stay as they are in `base`.
+pub fn from_json(text: &str, base: &Settings) -> Result<Settings, String> {
     let foreign = || "This isn’t an LGKeys settings file.".to_string();
     let root = json::parse(text.trim_start_matches('\u{feff}')).map_err(|_| foreign())?;
     if root["app"] != "LGKeys" {
@@ -233,11 +266,18 @@ pub fn from_json(text: &str) -> Result<Saved, String> {
         _ => return Err(foreign()),
     }
     let appearance = match &root["appearance"] {
-        JsonValue::Null => None,
-        v => match v.as_str() {
-            Some(name @ ("light" | "dark" | "system")) => Some(name.to_string()),
-            _ => return Err("The appearance in this file isn’t light, dark or system.".into()),
-        },
+        JsonValue::Null => base.appearance,
+        v => APPEARANCES
+            .iter()
+            .find(|(_, name)| v == *name)
+            .map(|(choice, _)| *choice)
+            .ok_or("The appearance in this file isn’t light, dark or system.")?,
+    };
+    let snap = match &root["snapSlider"] {
+        JsonValue::Null => base.snap,
+        v => v
+            .as_bool()
+            .ok_or("The slider choice in this file isn’t true or false.")?,
     };
     if root["profiles"].len() != 1 {
         return Err("This file should hold one set of hotkeys.".into());
@@ -265,9 +305,10 @@ pub fn from_json(text: &str) -> Result<Saved, String> {
             return Err(format!("This file uses {} twice.", h.combo.to_text()));
         }
     }
-    Ok(Saved {
+    Ok(Settings {
         hotkeys,
         appearance,
+        snap,
     })
 }
 
@@ -303,18 +344,38 @@ mod tests {
         for h in hotkeys {
             assert_eq!(h.combo.check(), Ok(()));
         }
-        let text = to_json(&hotkeys, Some("system"));
-        let saved = from_json(&format!("\u{feff}{text}")).unwrap();
-        assert_eq!(saved.hotkeys, hotkeys);
-        assert_eq!(saved.appearance.as_deref(), Some("system"));
-        assert_eq!(from_json(&to_json(&hotkeys, None)).unwrap().appearance, None);
+        for (appearance, _) in APPEARANCES {
+            let settings = Settings {
+                hotkeys,
+                appearance,
+                snap: true,
+            };
+            let text = format!("\u{feff}{}", to_json(&settings));
+            assert_eq!(from_json(&text, &Settings::default()), Ok(settings));
+        }
     }
 
     #[test]
-    fn the_file_holds_only_hotkeys_and_appearance() {
-        let root = json::parse(&to_json(&defaults(), Some("dark"))).unwrap();
+    fn choices_left_out_of_a_file_stay_as_they_are() {
+        let base = Settings {
+            appearance: Appearance::Dark,
+            snap: true,
+            ..Default::default()
+        };
+        let mut root = json::parse(&to_json(&Settings::default())).unwrap();
+        root.remove("appearance");
+        root.remove("snapSlider");
+        assert_eq!(from_json(&root.dump(), &base), Ok(base));
+    }
+
+    #[test]
+    fn the_file_holds_only_these_choices() {
+        let root = json::parse(&to_json(&Settings::default())).unwrap();
         let names: Vec<_> = root.entries().map(|(name, _)| name).collect();
-        assert_eq!(names, ["app", "format", "appearance", "profiles"]);
+        assert_eq!(
+            names,
+            ["app", "format", "appearance", "snapSlider", "profiles"]
+        );
         assert_eq!(root["profiles"][0].len(), 2);
         assert!(root["profiles"][0]["hotkeys"].members().all(|h| h.len() == 2));
     }
@@ -344,12 +405,17 @@ mod tests {
 
     #[test]
     fn bad_files_are_refused_whole() {
-        let good = to_json(&defaults(), Some("dark"));
+        let base = Settings {
+            appearance: Appearance::Dark,
+            ..Default::default()
+        };
+        let good = to_json(&base);
         for (from, to) in [
             ("LGKeys", "Other"),
             ("\"format\": 1", "\"format\": 2"),
             ("\"format\": 1", "\"format\": \"1\""),
             ("\"dark\"", "\"pink\""),
+            ("\"snapSlider\": false", "\"snapSlider\": 1"),
             ("\"set\": 30", "\"set\": 101"),
             ("\"set\": 30", "\"set\": -1"),
             ("\"set\": 30", "\"set\": 30.5"),
@@ -361,10 +427,10 @@ mod tests {
         ] {
             let text = good.replacen(from, to, 1);
             assert_ne!(text, good, "{from}");
-            assert!(from_json(&text).is_err(), "{from} -> {to}");
+            assert!(from_json(&text, &base).is_err(), "{from} -> {to}");
         }
         for bad in ["", "[]", "null", "{", r#"{"app":"LGKeys","format":1}"#] {
-            assert!(from_json(bad).is_err(), "{bad}");
+            assert!(from_json(bad, &base).is_err(), "{bad}");
         }
     }
 

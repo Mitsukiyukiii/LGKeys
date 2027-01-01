@@ -56,10 +56,12 @@ function Press($name) {
     }
     "press ${name}: no pattern. type $($e.Current.ControlType.ProgrammaticName), patterns: $(($e.GetSupportedPatterns() | ForEach-Object ProgrammaticName) -join ', ')"
 }
+$store = "$env:APPDATA\LGKeys\LGKeys settings.json"
+function Look { (Get-Content $store -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).appearance }
 Tree 'simple'
 Press 'Settings'; Shot 'real-settings'; Tree 'settings'
 Press 'Light'; Shot 'real-light'
-"light saved: $((Get-ItemProperty HKCU:\Software\LGKeys -ErrorAction SilentlyContinue).LightAppearance)"
+"light saved: $(Look)"
 $run = { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).LGKeys }
 Press 'Start when I sign in'; "run key: $(& $run)"
 Press 'Start when I sign in'; "run key: $(& $run)"
@@ -83,20 +85,23 @@ if (-not $p.HasExited) { Stop-Process -Id $p.Id }
 $p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
 $byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
 Press 'Settings'; Shot 'real-restarted-light'
-Press 'Snap slider to 10s'; "snap saved: $((Get-ItemProperty HKCU:\Software\LGKeys).SnapSlider)"; Press 'Dark'; "dark saved: $((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)"; Shot 'real-dark'
-Press 'System'; "system saved as: [$((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)]"; Shot 'real-system'
+Press 'Snap slider to 10s'; "snap saved: $((Get-ItemProperty HKCU:\Software\LGKeys).SnapSlider)"; Press 'Dark'; "dark saved: $(Look)"; Shot 'real-dark'
+Press 'System'; "system saved as: $(Look)"; Shot 'real-system'
 Stop-Process -Id $p.Id
 
 # Hotkeys: change, refuse, cancel, save, export, import, reset.
 '--- hotkeys'
-Remove-Item HKCU:\Software\LGKeys -Recurse -ErrorAction SilentlyContinue
+# An appearance saved by 0.3.0 should carry over.
+Remove-Item (Split-Path $store) -Recurse -ErrorAction SilentlyContinue
+New-Item HKCU:\Software\LGKeys -Force | Out-Null
+Set-ItemProperty HKCU:\Software\LGKeys LightAppearance 1 -Type DWord
 $p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
 $byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
 function Keys($keys, $wait = 1) { [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep $wait }
 function Saved($what) {
-    $text = (Get-ItemProperty HKCU:\Software\LGKeys -ErrorAction SilentlyContinue).Hotkeys
+    $text = Get-Content $store -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
     if (-not $text) { return "${what}: nothing saved" }
-    "${what}: " + ((($text | ConvertFrom-Json).profiles[0].hotkeys | ForEach-Object { "$($_.set)$(if ($_.lower) { "-$($_.lower)" })$(if ($_.raise) { "+$($_.raise)" })=$($_.keys)" }) -join ' ')
+    "${what}: $(($text | ConvertFrom-Json).appearance) " + ((($text | ConvertFrom-Json).profiles[0].hotkeys | ForEach-Object { "$($_.set)$(if ($_.lower) { "-$($_.lower)" })$(if ($_.raise) { "+$($_.raise)" })=$($_.keys)" }) -join ' ')
 }
 function Notes {
     $w = $root.FindFirst('Children', $byPid)
@@ -123,4 +128,15 @@ if (-not $p.HasExited) { Stop-Process -Id $p.Id }
 $p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
 $byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
 Shot 'hk-restarted'; Press 'Settings'; Press 'Hotkeys'; Press 'Reset brightness'; Saved 'restarted'
+Stop-Process -Id $p.Id
+
+'--- a chosen folder'
+$folder = Join-Path $env:TEMP 'My LGKeys'; New-Item -ItemType Directory -Force $folder | Out-Null
+Set-ItemProperty HKCU:\Software\LGKeys SettingsFolder $folder
+$store = "$folder\LGKeys settings.json"
+function Open { $script:p = Start-Process $exe.FullName -PassThru; Start-Sleep 4; $script:byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id }
+Open; Press 'Settings'; Press 'Hotkeys'; Press 'Raise by 5'; Saved 'chosen folder'; Stop-Process -Id $p.Id; Start-Sleep 1
+Rename-Item $folder 'My LGKeys away'; Open; Shot 'hk-folder-gone'; Notes
+Press 'Raise by 5'; Notes; "folder made again: $(Test-Path $folder)"
+Rename-Item "$folder away" 'My LGKeys'; Press 'Raise by 5'; Notes; Shot 'hk-folder-back'; Saved 'folder back'
 Stop-Process -Id $p.Id
