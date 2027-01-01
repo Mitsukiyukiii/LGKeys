@@ -80,7 +80,8 @@ fn update(data: &mut JsonValue, macs: &[Mac], alias: &str) -> Result<(), &'stati
         data.remove(&old);
     }
     if !alias.is_empty() {
-        data[identity(&known, "").as_str()] = object! { "alias": alias };
+        // Older builds require this placeholder (Unknown) to read the alias.
+        data[identity(&known, "").as_str()] = object! { "alias": alias, "input": 0 };
     }
     Ok(())
 }
@@ -125,7 +126,7 @@ mod tests {
         assert_eq!(label(&data, &[B]).unwrap(), "Bedroom");
         update(&mut data, &[B], "  Bedroom ☀  ").unwrap();
         assert_eq!(label(&data, &[A]).unwrap(), "Bedroom ☀");
-        assert!(!data[id.as_str()].has_key("input"));
+        assert_eq!(data[id.as_str()]["input"].as_i32(), Some(0));
         update(&mut data, &[A], "").unwrap();
         assert!(label(&data, &[B]).is_none());
         assert_eq!(label(&data, &[C]).unwrap(), "Living room");

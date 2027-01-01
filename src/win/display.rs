@@ -66,14 +66,17 @@ fn lg_tv(name: &[u16]) -> bool {
 
 // Windows often gives every LG TV the same name. Never use enumeration order
 // to choose between TVs, or treat a missing display as evidence of a loose cable.
-fn detect() -> Option<u8> {
+fn single_tv(
+    paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+    lookup: impl Fn(DISPLAYCONFIG_PATH_TARGET_INFO) -> Option<DISPLAYCONFIG_TARGET_DEVICE_NAME>,
+) -> Option<[u16; 128]> {
     let mut selected = None;
-    for path in active_paths()? {
+    for path in paths {
         let target = path.targetInfo;
         if target.targetAvailable == 0 {
             return None;
         }
-        let name = target_name(target)?;
+        let name = lookup(target)?;
         if lg_tv(&name.monitorFriendlyDeviceName) {
             if selected.is_some() || target.outputTechnology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI
             {
@@ -82,7 +85,11 @@ fn detect() -> Option<u8> {
             selected = Some(name.monitorDevicePath);
         }
     }
-    let path = selected?;
+    selected
+}
+
+fn detect() -> Option<u8> {
+    let path = single_tv(active_paths()?, target_name)?;
     let end = path.iter().position(|&c| c == 0)?;
     let monitor = DisplayMonitor::FromInterfaceIdAsync(&HSTRING::from_wide(&path[..end]))
         .ok()?
@@ -115,7 +122,12 @@ impl App {
             let port = detect();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(app) = app() else { return };
-                if app.display_scan.replace(Scan::Idle) == Scan::Changed {
+                let previous = app.display_scan.replace(Scan::Idle);
+                // Opening the panel always starts a fresh scan in show_tvs.
+                if !app.ui.window().is_visible() {
+                    return;
+                }
+                if previous == Scan::Changed {
                     app.refresh_display();
                 } else if let Some(input) = port {
                     app.ui.set_display(format!("HDMI {input}").into());
@@ -162,6 +174,35 @@ mod tests {
     }
 
     #[test]
+    fn only_one_active_lg_tv_on_hdmi_can_supply_a_port() {
+        let lookup = |target: DISPLAYCONFIG_PATH_TARGET_INFO| {
+            let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            let text = wide(if target.id == 0 {
+                "Other monitor"
+            } else {
+                "LG TV"
+            });
+            name.monitorFriendlyDeviceName[..text.len()].copy_from_slice(&text);
+            name.monitorDevicePath[0] = target.id as u16;
+            Some(name)
+        };
+        let mut tv = DISPLAYCONFIG_PATH_INFO::default();
+        tv.targetInfo.targetAvailable = 1;
+        tv.targetInfo.id = 1;
+        tv.targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI;
+        let mut other = tv;
+        other.targetInfo.id = 0;
+        assert!(single_tv(vec![other], lookup).is_none());
+        assert_eq!(single_tv(vec![other, tv], lookup).unwrap()[0], 1);
+        other.targetInfo.id = 2;
+        assert!(single_tv(vec![other, tv], lookup).is_none());
+        other.targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL;
+        assert!(single_tv(vec![other], lookup).is_none());
+        tv.targetInfo.targetAvailable = 0;
+        assert!(single_tv(vec![tv], lookup).is_none());
+    }
+
+    #[test]
     fn ignores_desktop_monitors_and_lookalikes() {
         assert!(lg_tv(&wide("LG TV SSCR2")));
         assert!(lg_tv(&wide("LG OLED TV")));
@@ -174,6 +215,10 @@ mod tests {
     #[test]
     #[ignore = "reads the active Windows display configuration"]
     fn local_display() {
-        println!("Detected HDMI port: {:?}", detect());
+        let port = detect();
+        println!("Detected HDMI port: {port:?}");
+        if let Ok(expected) = env::var("LGKEYS_EXPECT_HDMI") {
+            assert_eq!(port, Some(expected.parse::<u8>().unwrap()));
+        }
     }
 }
