@@ -376,6 +376,10 @@ export component PanelWindow inherits Window {
     in property <string> alias;
     in property <bool> can-label;
     in property <string> display;
+    out property <string> header-state: root.first-tv ? ""
+        : root.offline ? root.connection
+        : root.failed && !root.mismatch ? ""
+        : !root.known || root.mismatch || root.display == "" ? root.connection : root.display;
     in-out property <bool> network;
     in-out property <bool> horizon;
     callback label-tv(string);
@@ -437,9 +441,7 @@ export component PanelWindow inherits Window {
             }
             state := Label {
                 x: title.x + title.width + 10px; height: 100%;
-                text: root.first-tv ? "" : root.offline ? root.connection
-                    : root.failed && !root.mismatch ? ""
-                    : root.display == "" ? root.connection : root.display;
+                text: root.header-state;
                 font-size: 13px; color: Look.mute;
             }
         }

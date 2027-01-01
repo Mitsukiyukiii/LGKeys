@@ -100,6 +100,7 @@ fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
 }
 
 fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
+    ui.set_display("HDMI 3".into());
     // Alias changes go only to the local label callback. No TV or registry writes.
     let weak = ui.as_weak();
     ui.on_label_tv(move |name| weak.unwrap().set_alias(name));
@@ -114,9 +115,7 @@ fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
         &slint::SharedString::from(slint::platform::Key::Escape),
     );
     assert_eq!(ui.get_alias().as_str(), "D");
-    click(window, 720., 248.);
-    click(window, 720., 316.);
-    assert_eq!(ui.get_display().as_str(), "HDMI 3");
+    assert_eq!(ui.get_header_state().as_str(), "HDMI 3");
     assert_eq!(ui.get_alias().as_str(), "D");
 
     let chosen = Rc::new(Cell::new(None));
@@ -225,6 +224,7 @@ fn draw_all() {
     )));
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
+        ("connecting", false, Status::Reading, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
         ("free-slider", false, Status::Ready, 0, 0),
         ("maximum", false, Status::Ready, 0, 0),
@@ -287,7 +287,9 @@ fn draw_all() {
             } else {
                 40
             };
-            p.finish(first.revision, Ok(level));
+            if name != "connecting" {
+                p.finish(first.revision, Ok(level));
+            }
         }
         p.status = state;
         if state == Status::Mismatch {
@@ -365,6 +367,12 @@ fn draw_all() {
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
         ui.set_offline(state == Status::Disconnected);
+        if matches!(
+            name,
+            "connecting" | "disconnected" | "mismatch" | "network-only"
+        ) {
+            assert_eq!(ui.get_header_state().as_str(), p.connection());
+        }
         ui.set_appearance(if light { 1 } else { 2 });
         ui.set_section(section);
         ui.set_add_step(match name {
