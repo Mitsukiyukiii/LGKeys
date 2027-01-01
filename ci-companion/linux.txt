@@ -1,6 +1,6 @@
 exit 0
     Updating crates.io index
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.68s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.11s
      Running unittests src/main.rs (target/debug/build/LGKeys/62d8af1496c3b39a/out/LGKeys-62d8af1496c3b39a)
 
 running 79 tests
@@ -20,9 +20,9 @@ test backend::tests::one_session_serves_reads_writes_and_model ... ok
 test backend::tests::uncertain_write_is_read_back_over_a_new_connection_without_resending ... ok
 test companion::tests::a_missing_companion_has_no_tvs_and_an_unreadable_one_is_a_problem ... ok
 test add::tests::search_lists_each_tv_once_from_every_adapter ... ok
+test companion::tests::incomplete_details_are_not_a_pairing ... ok
 test companion::tests::only_a_tv_without_encryption_uses_the_tool ... ok
 test companion::tests::reads_every_tv_and_nothing_else ... ok
-test companion::tests::incomplete_details_are_not_a_pairing ... ok
 test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
 test recovery::tests::a_forgotten_tv_closes_its_open_connection ... ok
 test recovery::tests::a_moved_tv_is_found_and_its_address_saved ... ok
@@ -84,5 +84,5 @@ test add::tests::every_other_answer_saves_nothing ... ok
 test tests::mock_cli_round_trip_and_mismatch ... ok
 test recovery::tests::a_repeated_arp_request_still_finds_a_live_or_moved_tv ... ok
 
-test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.47s
+test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.46s
 

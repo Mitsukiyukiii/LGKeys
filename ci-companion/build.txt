@@ -1,7 +1,7 @@
-exit 0, 296 s
+exit 0, 248 s
 warning: LGKeys@0.3.0: The property 'viewport-height' has been deprecated: Please use 'content-height' instead
 warning: LGKeys@0.3.0:   --> D:\a\LGKeys\LGKeys\ui\add-tv.slint:93:9
 warning: LGKeys@0.3.0:    |
 warning: LGKeys@0.3.0: 93 |         viewport-height: root.found.length * 46px;
 warning: LGKeys@0.3.0:    |         ^^^^^^^^^^^^^^^
-    Finished `release` profile [optimized] target(s) in 4m 55s
+    Finished `release` profile [optimized] target(s) in 4m 08s

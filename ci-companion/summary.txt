@@ -1,4 +1,4 @@
-commit 750173e9f47df29dddb7fc71134c78c2fe4eca4b38c7ac4de59d18a780fb4b1e
+commit 71c1431ee7e024bba2fc933f46aca2a57fd5a9193cbe2791f841924aedf454df
 pass fmt
 pass clippy
 pass test
@@ -6,4 +6,4 @@ pass linux
 pass build
 pass setup-build
 FAIL setup
-pass setup-companion
+FAIL setup-companion
