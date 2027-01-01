@@ -1,7 +1,0 @@
-exit 0, 12 s
-warning: LGKeys@0.3.0: The property 'viewport-height' has been deprecated: Please use 'content-height' instead
-warning: LGKeys@0.3.0:   --> D:\a\LGKeys\LGKeys\ui\add-tv.slint:93:9
-warning: LGKeys@0.3.0:    |
-warning: LGKeys@0.3.0: 93 |         viewport-height: root.found.length * 46px;
-warning: LGKeys@0.3.0:    |         ^^^^^^^^^^^^^^^
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.95s
