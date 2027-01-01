@@ -17,6 +17,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: tv-test
-          path: target/debug/deps/LGKeys-*.exe
+          path: target/debug/**/LGKeys*.exe
           if-no-files-found: error
           retention-days: 1
