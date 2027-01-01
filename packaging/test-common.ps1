@@ -6,8 +6,7 @@ Add-Type -Namespace Smoke -Name Edit -MemberDefinition @"
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, string text);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
 [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
-[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 "@
@@ -59,6 +58,11 @@ function Get-Shown($Window) {
 function Press-Button($Button) {
     # Setup's buttons do not offer UI Automation's Invoke.
     [Smoke.Edit]::PostMessageW([IntPtr]$Button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+}
+function Press-Mouse([int] $X, [int] $Y) {
+    [Smoke.Edit]::SetCursorPos($X, $Y) | Out-Null
+    [Smoke.Edit]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [Smoke.Edit]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 }
 # Waits for a message box and returns it.
 function Wait-Box([string] $Text) {
@@ -126,9 +130,7 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
             if ($page -eq 'companion' -and $Companion) {
                 $list = $shown | Where-Object { $_.Current.ClassName -eq 'TNewCheckListBox' } | Select-Object -First 1
                 $box = $list.Current.BoundingRectangle
-                [Smoke.Edit]::SetCursorPos([int]$box.Left + 14, [int]$box.Top + 12) | Out-Null
-                [Smoke.Edit]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-                [Smoke.Edit]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                Press-Mouse ($box.Left + 14) ($box.Top + 12)
             }
             Start-Sleep -Milliseconds 300
             $pages += $page
@@ -160,14 +162,20 @@ function Press-Enter($Box, [string] $Answer, [int] $Id) {
     Assert ($default -eq $Id) "$Answer is not the default button"
     $button = Get-Shown $Box | Where-Object { $_.Current.Name -replace '&' -eq $Answer } | Select-Object -First 1
     Assert ([bool]$button) "The box has no $Answer button"
-    for ($i = 0; $i -lt 50 -and -not $button.Current.HasKeyboardFocus; $i++) {
-        # Windows lets a program change the front window only after some input.
-        [Smoke.Edit]::keybd_event(0, 0, 0, [UIntPtr]::Zero)
-        [Smoke.Edit]::SetForegroundWindow($window) | Out-Null
+    $focused = $false
+    for ($i = 0; $i -lt 50 -and -not $focused; $i++) {
+        # Windows lets only real input change the front window, so click an empty spot.
+        if ([Smoke.Edit]::GetForegroundWindow() -ne $window) {
+            $area = $Box.Current.BoundingRectangle
+            Press-Mouse ($area.Left + 20) ($area.Top + 50)
+        }
         Start-Sleep -Milliseconds 200
+        $focus = $automation::FocusedElement
+        $focused = [Smoke.Edit]::GetForegroundWindow() -eq $window -and $focus -and
+            $focus.Current.NativeWindowHandle -eq $button.Current.NativeWindowHandle
     }
-    if (-not $button.Current.HasKeyboardFocus) { Save-Picture 'no-focus' }
-    Assert $button.Current.HasKeyboardFocus "$Answer does not have the keyboard focus"
+    if (-not $focused) { Save-Picture 'no-focus' }
+    Assert $focused "$Answer does not have the keyboard focus, '$($focus.Current.Name)' does. Box in front: $([Smoke.Edit]::GetForegroundWindow() -eq $window)"
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
 }
 
