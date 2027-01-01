@@ -36,7 +36,7 @@ This is a Win32 desktop app. It registers system-wide keyboard shortcuts, shows 
 
 The app depends on LGTV Companion, which is non-Microsoft software and installs a Windows service. The dependency is disclosed at the start of the description.
 
-Full testing needs a compatible LG OLED TV on the same network, paired as Device1 in LGTV Companion. Without LGTV Companion, the app shows a message explaining the requirement and closes. With LGTV Companion installed but no reachable TV, the panel opens and offers Retry.
+Full testing needs a compatible LG OLED TV on the same network, paired as Device1 in LGTV Companion. The panel always opens. Without LGTV Companion it says so and links to its download page. With LGTV Companion installed but no paired TV, it offers to open LGTV Companion. With no reachable TV, it offers Retry.
 
 To test: open the app, move the slider and release it. Close the panel to keep it in the system tray, then select the TV icon to reopen it. Choose Settings > Exit to quit.
 

@@ -5,11 +5,25 @@
 
 LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and hotkeys, then checks the level the TV reports. That is all it does today. For what might come next, see the [tentative ideas](IDEAS.md).
 
-**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** LGKeys adapts parts of that project and needs it installed and paired with your TV. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
+**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** LGKeys is built around it: Companion pairs with your TV and keeps the connection details, and LGKeys reads them to control the brightness. Parts of LGKeys are adapted from its code. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
+
+## Install and uninstall
+
+LGKeys needs [LGTV Companion](https://github.com/JPersson77/LGTVCompanion/releases/latest), with your TV added and paired there. If Companion has several TVs, LGKeys uses the first one (`Device1`). Installing Companion needs administrator approval and adds a background service. LGKeys itself needs neither.
+
+There is no published installer yet. When there is, it will be a normal setup wizard:
+
+- You choose where LGKeys is installed and where it saves its settings. Neither folder may need administrator rights.
+- If Companion is missing, the wizard offers to install it with the official `JPersson77.LGTVCompanion` winget package. You can decline and install it yourself. The wizard never changes a copy you already have.
+- LGKeys and Companion are separate entries under **Installed apps** in Windows Settings, so you can remove either one. Removing LGKeys leaves Companion and its pairing alone. It asks whether to delete your LGKeys settings too, and keeps them unless you say yes.
+
+For a silent install, run the setup file with `/VERYSILENT /SUPPRESSMSGBOXES`. Add `/DIR="path"` or `/SETTINGSDIR="path"` to choose the folders, `/TASKS=startup` to start LGKeys at sign-in, and `/INSTALLCOMPANION` to install Companion if it is missing. Without that last option a silent install never adds Companion.
 
 ## Use
 
-Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
+If something is missing, LGKeys says whether Companion is not installed, has no paired TV, or the TV is not responding. It offers to open Companion or its download page.
+
+Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
 - Drag the slider and release to apply, or click a shade. The line under **OLED brightness** says when the TV has taken the level, and the window shows the TV model when available.
 - **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
@@ -25,7 +39,7 @@ Hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For minimum brightne
 
 ## TV connection
 
-LGKeys uses the existing Device1 pairing and one encrypted WebSocket for OLED pixel brightness (`picture.backlight`), verification and the model label. No separate pairing step or External API option is needed.
+LGKeys reads the existing Device1 pairing from Companion and keeps no copy of it. Its reader is tested against the settings format of Companion 5.7.0 and 6.0.0. It uses one encrypted WebSocket for OLED pixel brightness (`picture.backlight`), verification and the model label. No separate pairing step or External API option is needed.
 
 Direct mode requires Companion's encrypted connection setting, a private IPv4 address and a matching TV MAC on the same Ethernet or Wi-Fi subnet. Use this on a trusted home network. LGKeys remembers the TV certificate for the life of the process.
 
@@ -46,7 +60,7 @@ Then run `cargo build --release --locked` and open `target\release\LGKeys.exe`.
 
 The executable is unsigned, so Windows Smart App Control may block it. It can also block the build itself.
 
-Run `cargo test --locked` for offline tests. On a Windows PC with the paired TV already on, `cargo test --locked -- --ignored --exact direct::tests::direct_read_only` checks two brightness reads and a model lookup on the same direct connection. It bypasses CLI fallback and does not change settings.
+Run `cargo test --locked` for offline tests. On a Windows PC with the paired TV already on, `cargo test --locked -- --ignored --exact direct::tests::direct_read_only` checks two brightness reads and a model lookup on the same direct connection. It bypasses CLI fallback and does not change settings. `direct::tests::brightness_round_trip` does change the brightness: it makes three small changes, checks each one and restores the original level. Add `--nocapture` to see the values.
 
 ## License
 

@@ -55,7 +55,7 @@ jobs:
         timeout-minutes: 25
         continue-on-error: true
         run: |
-          $log = try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist *>&1; ./packaging/test-companion.ps1 -Dist dist -Pictures ci-companion *>&1; "all installer steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace }
+          $log = & { try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist -Pictures ci-companion *>&1; ./packaging/test-companion.ps1 -Dist dist -Pictures ci-companion *>&1; "all installer steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace } }
           $log | Out-String -Width 200 | Set-Content ci-companion/installer.txt
       - name: Live test program
         if: contains(github.event.head_commit.message, '[live test]')
