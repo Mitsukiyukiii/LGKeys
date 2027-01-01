@@ -1,9 +1,9 @@
 exit 0
     Updating crates.io index
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.56s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.68s
      Running unittests src/main.rs (target/debug/build/LGKeys/62d8af1496c3b39a/out/LGKeys-62d8af1496c3b39a)
 
-running 69 tests
+running 79 tests
 test add::tests::a_key_that_cannot_be_saved_is_reported ... ok
 test add::tests::an_address_can_be_entered_when_nothing_is_found ... ok
 test add::tests::every_state_has_short_text ... ok
@@ -19,10 +19,10 @@ test backend::tests::invalid_and_expired_requests_never_connect ... ok
 test backend::tests::one_session_serves_reads_writes_and_model ... ok
 test backend::tests::uncertain_write_is_read_back_over_a_new_connection_without_resending ... ok
 test companion::tests::a_missing_companion_has_no_tvs_and_an_unreadable_one_is_a_problem ... ok
-test companion::tests::incomplete_details_are_not_a_pairing ... ok
-test companion::tests::only_a_tv_without_encryption_uses_the_tool ... ok
 test add::tests::search_lists_each_tv_once_from_every_adapter ... ok
+test companion::tests::only_a_tv_without_encryption_uses_the_tool ... ok
 test companion::tests::reads_every_tv_and_nothing_else ... ok
+test companion::tests::incomplete_details_are_not_a_pairing ... ok
 test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
 test recovery::tests::a_forgotten_tv_closes_its_open_connection ... ok
 test recovery::tests::a_moved_tv_is_found_and_its_address_saved ... ok
@@ -34,6 +34,14 @@ test recovery::tests::recover_cold_cache_and_reassigned_lease_but_refuse_stale_o
 test add::tests::cancelling_ends_the_wait_and_ignores_a_late_answer ... ok
 test recovery::tests::the_mock_tool_controls_a_tv_without_encryption ... ok
 test recovery::tests::uncertain_write_then_move_is_read_back_without_a_second_write ... ok
+test shortcuts::tests::bad_files_are_refused_whole ... ok
+test shortcuts::tests::choices_left_out_of_a_file_stay_as_they_are ... ok
+test shortcuts::tests::default_hotkeys_are_valid_and_round_trip ... ok
+test shortcuts::tests::every_key_name_reads_back ... ok
+test shortcuts::tests::keys_cannot_be_used_twice ... ok
+test shortcuts::tests::shade_lines_stay_short ... ok
+test shortcuts::tests::the_file_holds_only_these_choices ... ok
+test shortcuts::tests::unsuitable_keys_are_refused ... ok
 test store::tests::a_damaged_file_is_kept_when_a_tv_is_paired_again ... ok
 test store::tests::a_key_from_another_windows_account_asks_to_pair_again ... ok
 test store::tests::a_refused_key_stays_refused_until_the_tv_gives_it_out_again ... ok
@@ -50,7 +58,9 @@ test tests::mismatch_and_failed_read_do_not_erase_the_last_tv_level ... ok
 test tests::missing_setup_says_so_and_what_would_help ... ok
 test recovery::tests::stale_cached_hint_cannot_suppress_discovery ... ok
 test tests::model_label_filters_unexpected_output ... ok
+test tests::quick_taps_add_up_from_what_the_tv_reports ... ok
 test tests::status_text_is_plain_and_offers_retry_only_after_a_problem ... ok
+test tests::taps_stop_at_the_ends_and_are_dropped_on_failure ... ok
 test tests::title_uses_the_common_model_name ... ok
 test tests::two_pcs_at_once_settle_on_the_last_change ... ok
 test tests::two_pcs_taking_turns_both_show_what_the_tv_has ... ok
@@ -74,5 +84,5 @@ test add::tests::every_other_answer_saves_nothing ... ok
 test tests::mock_cli_round_trip_and_mismatch ... ok
 test recovery::tests::a_repeated_arp_request_still_finds_a_live_or_moved_tv ... ok
 
-test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.47s
+test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.47s
 

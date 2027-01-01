@@ -4,7 +4,7 @@ PASS wizard as it comes: LGKeys installed, exit code 0, winget not run
  / LGKeys version 0.3.0 is not ready for release. Things will break or change.
 
 Click Next to continue, or Cancel to exit Setup.
-2. folder [Next] Select Destination Location / Where should LGKeys be installed? / Setup will install LGKeys into the following folder. / To continue, click Next. If you would like to select a different folder, click Browse. / At least 15.0 MB of free disk space is required.
+2. folder [Next] Select Destination Location / Where should LGKeys be installed? / Setup will install LGKeys into the following folder. / To continue, click Next. If you would like to select a different folder, click Browse. / At least 15.4 MB of free disk space is required.
 3. settings [Next] Choose Settings Folder / Where should LGKeys save its settings? / The file is called "LGKeys settings.json".
 4. tasks [Next] Select Additional Tasks / Which additional tasks should be performed? / Select the additional tasks you would like Setup to perform while installing LGKeys, then click Next.
 5. companion [Next] LGTV Companion (Optional) / LGKeys works without it. / A separate app by Jörgen Persson. It turns your TV on and off with your PC, and lets LGKeys control older TVs.
@@ -22,7 +22,7 @@ PASS winget missing: LGKeys still installed
  / LGKeys version 0.3.0 is not ready for release. Things will break or change.
 
 Click Next to continue, or Cancel to exit Setup.
-2. folder [Next] Select Destination Location / Where should LGKeys be installed? / Setup will install LGKeys into the following folder. / To continue, click Next. If you would like to select a different folder, click Browse. / At least 15.0 MB of free disk space is required.
+2. folder [Next] Select Destination Location / Where should LGKeys be installed? / Setup will install LGKeys into the following folder. / To continue, click Next. If you would like to select a different folder, click Browse. / At least 15.4 MB of free disk space is required.
 3. settings [Next] Choose Settings Folder / Where should LGKeys save its settings? / The file is called "LGKeys settings.json".
 4. tasks [Next] Select Additional Tasks / Which additional tasks should be performed? / Select the additional tasks you would like Setup to perform while installing LGKeys, then click Next.
 5. ready [Install] Ready to Install / Setup is now ready to begin installing LGKeys on your computer. / Click Install to continue with the installation, or click Back if you want to review or change any settings.
