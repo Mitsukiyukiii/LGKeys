@@ -1,0 +1,13 @@
+
+
+Preprocessing
+PASS default install
+PASS upgrade, and silent uninstall that keeps settings
+FAILED: Exception calling "GetCurrentPattern" with "1" argument(s): "Unsupported Pattern."
+at Press-Button, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 53
+at Use-Wizard, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 126
+at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-installer.ps1: line 60
+at <ScriptBlock>, D:\a\_temp\9a45be49-b883-41d1-80ee-0bf5f943188e.ps1: line 2
+at <ScriptBlock>, D:\a\_temp\9a45be49-b883-41d1-80ee-0bf5f943188e.ps1: line 2
+at <ScriptBlock>, <No file>: line 1
+
