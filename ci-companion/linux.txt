@@ -1,6 +1,6 @@
 exit 0
     Updating crates.io index
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.70s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.53s
      Running unittests src/main.rs (target/debug/build/LGKeys/62d8af1496c3b39a/out/LGKeys-62d8af1496c3b39a)
 
 running 79 tests
@@ -18,20 +18,20 @@ test backend::tests::idle_socket_is_checked_before_a_write ... ok
 test backend::tests::invalid_and_expired_requests_never_connect ... ok
 test backend::tests::one_session_serves_reads_writes_and_model ... ok
 test backend::tests::uncertain_write_is_read_back_over_a_new_connection_without_resending ... ok
+test companion::tests::a_missing_companion_has_no_tvs_and_an_unreadable_one_is_a_problem ... ok
 test add::tests::search_lists_each_tv_once_from_every_adapter ... ok
-test companion::tests::incomplete_details_are_not_a_pairing ... ok
 test companion::tests::only_a_tv_without_encryption_uses_the_tool ... ok
 test companion::tests::reads_every_tv_and_nothing_else ... ok
 test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
-test companion::tests::a_missing_companion_has_no_tvs_and_an_unreadable_one_is_a_problem ... ok
-test add::tests::cancelling_ends_the_wait_and_ignores_a_late_answer ... ok
+test companion::tests::incomplete_details_are_not_a_pairing ... ok
 test recovery::tests::a_forgotten_tv_closes_its_open_connection ... ok
 test recovery::tests::a_moved_tv_is_found_and_its_address_saved ... ok
+test recovery::tests::a_refused_key_is_never_sent_twice ... ok
 test recovery::tests::a_tv_that_does_not_answer_keeps_its_saved_address ... ok
 test recovery::tests::live_saved_address_needs_no_discovery_and_expiry_does_no_io ... ok
 test recovery::tests::only_webos_search_responses_can_supply_hints ... ok
 test recovery::tests::recover_cold_cache_and_reassigned_lease_but_refuse_stale_or_ambiguous_matches ... ok
-test recovery::tests::a_refused_key_is_never_sent_twice ... ok
+test add::tests::cancelling_ends_the_wait_and_ignores_a_late_answer ... ok
 test recovery::tests::the_mock_tool_controls_a_tv_without_encryption ... ok
 test recovery::tests::uncertain_write_then_move_is_read_back_without_a_second_write ... ok
 test shortcuts::tests::bad_files_are_refused_whole ... ok
@@ -56,7 +56,7 @@ test tests::disconnect_ignores_late_replies_and_reconnect_starts_clean ... ok
 test tests::keep_last_confirmation_until_new_readback ... ok
 test tests::mismatch_and_failed_read_do_not_erase_the_last_tv_level ... ok
 test tests::missing_setup_says_so_and_what_would_help ... ok
-test add::tests::every_other_answer_saves_nothing ... ok
+test recovery::tests::stale_cached_hint_cannot_suppress_discovery ... ok
 test tests::model_label_filters_unexpected_output ... ok
 test tests::quick_taps_add_up_from_what_the_tv_reports ... ok
 test tests::status_text_is_plain_and_offers_retry_only_after_a_problem ... ok
@@ -80,9 +80,9 @@ test webos::tests::pairing_reports_every_answer ... ok
 test webos::tests::reads_only_matching_settings_and_model_replies ... ok
 test webos::tests::rejects_invalid_readbacks_and_errors ... ok
 test webos::tests::rejects_non_integer_levels_and_malformed_fields ... ok
-test recovery::tests::stale_cached_hint_cannot_suppress_discovery ... ok
+test add::tests::every_other_answer_saves_nothing ... ok
 test tests::mock_cli_round_trip_and_mismatch ... ok
 test recovery::tests::a_repeated_arp_request_still_finds_a_live_or_moved_tv ... ok
 
-test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.79s
+test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.46s
 
