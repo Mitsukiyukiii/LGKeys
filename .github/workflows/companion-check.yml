@@ -15,7 +15,7 @@ env:
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v5
@@ -52,10 +52,10 @@ jobs:
           exit 0
       - name: Installer
         shell: powershell
-        timeout-minutes: 25
+        timeout-minutes: 40
         continue-on-error: true
         run: |
-          $log = & { try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist -Pictures ci-companion *>&1; "all installer steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace } }
+          $log = & { try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist -Pictures ci-companion *>&1; ./packaging/test-companion.ps1 -Dist dist -Pictures ci-companion *>&1; "all installer steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace } }
           $log | Out-String -Width 200 | Set-Content ci-companion/installer.txt
       - name: Live test program
         if: contains(github.event.head_commit.message, '[live test]')

@@ -13,7 +13,7 @@ enum Action {
     Model,
 }
 
-pub(super) struct Cli {
+pub(crate) struct Cli {
     pub exe: PathBuf,
     // Such as Device1.
     pub device: String,

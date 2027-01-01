@@ -43,6 +43,7 @@ const QUIT: u32 = WM_APP + 5;
 const BASE: usize = 0x4700;
 const COMMIT: usize = 1;
 const FRONT: usize = 2;
+const WATCH: usize = 3;
 // These match ui/panel.slint.
 const WIDTH: i32 = 880;
 const HEIGHT: i32 = 358;
@@ -323,10 +324,27 @@ impl App {
         window.set_minimized(false);
         // Slint creates the native window a moment later.
         SetTimer(self.hwnd, FRONT, 15, None);
-        let status = self.panel.borrow().status;
-        // The TV may have been added in LGTV Companion since.
-        if !status.retry() || matches!(status, Status::Failed(e) if e.setup()) {
+        SetTimer(self.hwnd, WATCH, 2000, None);
+        // Keep a change that did not work, for Retry. Read again after anything else.
+        let keep = {
+            let p = self.panel.borrow();
+            p.status.retry() && p.requested.is_some()
+        };
+        if !keep {
             self.refresh();
+        }
+    }
+
+    // Only while the window can be seen. Nothing is read from the tray.
+    unsafe fn watch(&self) {
+        let window = self.ui.window();
+        if !window.is_visible() {
+            KillTimer(self.hwnd, WATCH);
+        } else if !window.is_minimized() {
+            let next = self.panel.borrow_mut().watch();
+            if let Some(r) = next {
+                let _ = self.tx.send(r);
+            }
         }
     }
 
@@ -360,6 +378,7 @@ impl App {
             WM_HOTKEY if self.keys.contains(&wp) => self.send(Some(value(wp - BASE))),
             WM_TIMER if wp == COMMIT => self.commit(),
             WM_TIMER if wp == FRONT => self.bring_to_front(),
+            WM_TIMER if wp == WATCH => self.watch(),
             RESULT => {
                 while let Ok(event) = self.events.try_recv() {
                     match event {
@@ -381,7 +400,11 @@ impl App {
                             }
                         }
                         Event::Done(id, result) => {
-                            let updated = self.panel.borrow_mut().finish(id, result);
+                            let updated = {
+                                let mut p = self.panel.borrow_mut();
+                                let before = (p.status, p.shown());
+                                p.finish(id, result) && before != (p.status, p.shown())
+                            };
                             if updated {
                                 // The worker may have found the TV at a new address.
                                 if self.tvs.stamp() != self.stamp.get() {

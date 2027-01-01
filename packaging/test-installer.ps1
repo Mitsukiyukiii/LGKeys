@@ -8,6 +8,7 @@ $file = 'LGKeys settings.json'
 $custom = Join-Path $env:USERPROFILE 'My apps\LGKeys here'
 $mine = Join-Path $env:USERPROFILE 'My settings'
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F7A4944C-8782-41A7-97B2-02B660D28CAD}_is1'
+$tvs = Join-Path $env:LOCALAPPDATA 'LGKeys'
 
 $portable = Join-Path $env:RUNNER_TEMP 'portable'
 Expand-Archive (Get-Item "$Dist\*-portable-x64.zip").FullName $portable -Force
@@ -35,6 +36,9 @@ Wait-Panel $false
 Start-Process "$app\LGKeys.exe"
 Wait-Panel $true
 [IO.File]::WriteAllText("$settings\$file", 'first')
+New-Item -ItemType Directory $tvs -Force | Out-Null
+[IO.File]::WriteAllText("$tvs\TVs.json", 'paired')
+[IO.File]::WriteAllText("$tvs\TVs.old1.json", 'damaged')
 Uninstall-Quietly
 Wait-Panel $false
 Assert (-not (Test-Path $app)) 'The app folder is still there'
@@ -42,6 +46,7 @@ Assert (-not (Test-Path $shortcut)) 'The Start menu shortcut is still there'
 Assert (-not (Get-Value $run LGKeys)) 'The sign-in entry is still there'
 Assert (-not (Test-Path $entry)) 'The Installed apps entry is still there'
 Assert ((Get-Content "$settings\$file" -Raw) -eq 'first') 'A silent uninstall did not keep the settings'
+Assert ((Get-Content "$tvs\TVs.json" -Raw) -eq 'paired') 'A silent uninstall did not keep the saved TVs'
 Write-Output 'PASS upgrade, and silent uninstall that keeps settings'
 
 # Leave a sign-in entry alone when it belongs to another copy.
@@ -58,7 +63,7 @@ icacls $locked /deny "$env:USERNAME`:(OI)(CI)(W,AD,WD)" | Out-Null
 New-Item -ItemType Directory $mine | Out-Null
 [IO.File]::WriteAllText("$mine\diary.txt", 'mine')
 $pages = Use-Wizard 'custom' $custom $mine "$locked\LGKeys"
-Assert (($pages -join ' ') -eq 'welcome folder settings tasks ready finished') "Unexpected pages: $($pages -join ', ')"
+Assert (($pages -join ' ') -eq 'welcome folder settings tasks companion ready finished') "Unexpected pages: $($pages -join ', ')"
 Assert (Test-Path "$custom\LGKeys.exe") 'LGKeys is not in the chosen folder'
 Assert (-not (Test-Path $app)) 'LGKeys is also in the default folder'
 Assert ((Get-Value $own SettingsFolder) -eq $mine) 'The chosen settings folder was not saved'
@@ -104,20 +109,25 @@ Write-Output 'PASS moving to another program folder'
 Use-Uninstaller 'uninstall-keep' $app $false
 Assert ((Get-Content "$mine\$file" -Raw) -eq 'second') 'The settings were deleted without a yes'
 Assert ((Get-Value $own SettingsFolder) -eq $mine) 'The settings folder was forgotten'
+Assert ((Get-Content "$tvs\TVs.json" -Raw) -eq 'paired') 'The saved TVs were deleted without a yes'
 Write-Output 'PASS interactive uninstall keeps settings by default'
 
 Install-Quietly @()
+[IO.File]::WriteAllText("$tvs\notes.txt", 'mine')
 Use-Uninstaller 'uninstall-delete' $app $true
 Assert (-not (Test-Path "$mine\$file")) 'The settings file is still there'
 Assert ((Get-Content "$mine\diary.txt" -Raw) -eq 'mine') 'An unrelated file was deleted'
+Assert (((Get-ChildItem $tvs).Name -join ' ') -eq 'notes.txt') "Left in the folder of saved TVs: $((Get-ChildItem $tvs).Name)"
 Assert (-not (Test-Path $own)) 'The registry settings are still there'
 Assert (Test-Path "$settings\$file") 'A settings file in another folder was deleted'
-Write-Output 'PASS interactive uninstall deletes only the LGKeys settings file'
+Write-Output 'PASS interactive uninstall deletes only the settings file and saved TVs'
 
-# An empty settings folder goes too.
+# Empty folders go too.
+Remove-Item "$tvs\notes.txt"
 Install-Quietly @()
 Use-Uninstaller 'uninstall-empty' $app $true
 Assert (-not (Test-Path $settings)) 'The empty settings folder is still there'
+Assert (-not (Test-Path $tvs)) 'The empty folder of saved TVs is still there'
 icacls $locked /remove:d $env:USERNAME | Out-Null
 Remove-Item $mine, $locked -Recurse -Force
 Write-Output '::notice::Installer test passed: portable, install, upgrade, folders and uninstall.'

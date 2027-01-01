@@ -133,6 +133,8 @@ struct Panel {
     requested: Option<u8>,
     confirmed: Option<u8>,
     status: Status,
+    // A background read is on its way.
+    watching: bool,
 }
 impl Panel {
     fn new() -> Self {
@@ -141,6 +143,7 @@ impl Panel {
             requested: None,
             confirmed: None,
             status: Status::Reading,
+            watching: false,
         }
     }
     fn level(&self) -> Option<u8> {
@@ -156,11 +159,13 @@ impl Panel {
     }
     fn preview(&mut self, v: u8) {
         self.revision = self.revision.wrapping_add(1);
+        self.watching = false;
         self.requested = Some(v);
         self.status = Status::Preview;
     }
     fn request(&mut self, target: Option<u8>) -> Request {
         self.revision = self.revision.wrapping_add(1);
+        self.watching = false;
         self.requested = target;
         self.status = if target.is_some() {
             Status::Applying
@@ -168,6 +173,15 @@ impl Panel {
             Status::Reading
         };
         Request::new(self.revision, target)
+    }
+    // Another PC or the remote may have changed the TV. This read keeps the current
+    // revision, so its answer is ignored once the person touches anything.
+    fn watch(&mut self) -> Option<Request> {
+        if self.watching || self.status != Status::Ready {
+            return None;
+        }
+        self.watching = true;
+        Some(Request::new(self.revision, None))
     }
     fn disconnect(&mut self) -> Request {
         let mut r = self.request(None);
@@ -185,10 +199,15 @@ impl Panel {
         if revision != self.revision {
             return false;
         }
+        self.watching = false;
         match result {
             Ok(actual) => {
+                // A level that is neither the old one nor the requested one was set
+                // by someone else meanwhile. Theirs was last, so it stands.
+                let theirs = self.confirmed.is_some_and(|old| old != actual);
+                let missed = self.requested.is_some_and(|wanted| wanted != actual);
                 self.confirmed = Some(actual);
-                if self.requested.is_some_and(|v| v != actual) {
+                if missed && !theirs {
                     self.status = Status::Mismatch;
                 } else {
                     self.status = Status::Ready;

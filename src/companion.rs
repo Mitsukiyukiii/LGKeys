@@ -9,7 +9,7 @@ use json::JsonValue;
 use std::{fs, io, net::Ipv4Addr, path::PathBuf, time::SystemTime};
 
 mod cli;
-use cli::Cli;
+pub(crate) use cli::Cli;
 
 pub(crate) struct Companion {
     config: PathBuf,

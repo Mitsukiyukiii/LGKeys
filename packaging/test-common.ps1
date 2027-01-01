@@ -5,6 +5,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient,
 Add-Type -Namespace Smoke -Name Edit -MemberDefinition @"
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, string text);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 "@
 
 $setup = (Get-Item "$Dist\*-setup-x64.exe").FullName
@@ -79,7 +81,7 @@ function Answer-Box($Box, [string] $Answer) {
 
 # Clicks through the real wizard the way a person would. Returns the page names and
 # leaves the words on each page in $script:wizard. Setup must always exit with 0.
-function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [string] $Refused) {
+function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [string] $Refused, [switch] $Companion) {
     $byClass = New-Object Windows.Automation.PropertyCondition $automation::ClassNameProperty, 'TWizardForm'
     $p = Start-Process $setup "/LOG=`"$log`"" -PassThru
     $pages = @()
@@ -100,6 +102,7 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
                 'Where should LGKeys be installed' { 'folder'; break }
                 'Where should LGKeys save its' { 'settings'; break }
                 'additional tasks' { 'tasks'; break }
+                'LGKeys works without it' { 'companion'; break }
                 'Ready to Install' { 'ready'; break }
                 default { if ($next.Current.Name -match 'Finish') { 'finished' } else { 'welcome' } }
             }
@@ -115,6 +118,13 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
                     Start-Sleep -Milliseconds 500
                 }
                 [Smoke.Edit]::SendMessageW([IntPtr]$edit.Current.NativeWindowHandle, 12, [IntPtr]::Zero, $typed) | Out-Null
+            }
+            if ($page -eq 'companion' -and $Companion) {
+                $list = $shown | Where-Object { $_.Current.ClassName -eq 'TNewCheckListBox' } | Select-Object -First 1
+                $box = $list.Current.BoundingRectangle
+                [Smoke.Edit]::SetCursorPos([int]$box.Left + 14, [int]$box.Top + 12) | Out-Null
+                [Smoke.Edit]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+                [Smoke.Edit]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
             }
             Start-Sleep -Milliseconds 300
             $pages += $page

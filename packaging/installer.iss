@@ -1,6 +1,10 @@
-﻿; Per-user installer. It needs no administrator access.
-; /DIR="path" and /SETTINGSDIR="path" choose the two folders.
+﻿; Per-user installer. It needs no administrator access. LGTV Companion does, so its
+; own package asks for that, and only after the person chose to add it.
+; /DIR="path" and /SETTINGSDIR="path" choose the two folders. A silent install adds
+; LGTV Companion only with /INSTALLCOMPANION.
 ; Built by build-installer.ps1, which passes Version, Stage and OutDir.
+#define CompanionUrl "https://github.com/JPersson77/LGTVCompanion/releases/latest"
+
 [Setup]
 AppId={{F7A4944C-8782-41A7-97B2-02B660D28CAD}
 AppName=LGKeys
@@ -26,7 +30,7 @@ WizardStyle=modern
 CloseApplications=no
 
 [Messages]
-WelcomeLabel2=LGKeys [ver] is not ready for release. Things will break or change.%n%nIt needs LGTV Companion, with your TV paired there.
+WelcomeLabel2=LGKeys [ver] is not ready for release. Things will break or change.
 ConfirmUninstall=Remove %1?
 
 [Tasks]
@@ -44,6 +48,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\LGKeys.exe"; Description: "Open LGKeys"; Flags: nowait postinstall skipifsilent
+Filename: "{#CompanionUrl}"; Description: "Open the LGTV Companion download page"; Flags: shellexec nowait postinstall skipifsilent; Check: CompanionFailed
 
 [Code]
 const
@@ -53,11 +58,24 @@ const
   OwnKey = 'Software\LGKeys';
   SettingsValue = 'SettingsFolder'; { Read by LGKeys, like the file name. }
   SettingsFile = 'LGKeys settings.json';
+  TVsFolder = '{localappdata}\LGKeys'; { Also in src/win/mod.rs. }
 
 var
   SettingsPage: TInputDirWizardPage;
+  CompanionPage: TInputOptionWizardPage;
   OldSettings: String;
-  MoveSignIn: Boolean;
+  MoveSignIn, CompanionTried: Boolean;
+
+function CompanionMissing: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{commonpf64}\LGTV Companion\LGTVcli.exe')) and
+    not RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\LGTVsvc');
+end;
+
+function CompanionFailed: Boolean;
+begin
+  Result := CompanionTried and CompanionMissing;
+end;
 
 function IsAbsolute(Folder: String): Boolean;
 begin
@@ -102,6 +120,57 @@ begin
     False, 'LGKeys');
   SettingsPage.Add('');
   SettingsPage.Values[0] := ExpandConstant('{param:SETTINGSDIR|' + OldSettings + '}');
+  CompanionPage := CreateInputOptionPage(wpSelectTasks, 'LGTV Companion (Optional)',
+    'LGKeys works without it.',
+    'A separate app by Jörgen Persson. It turns your TV on and off with your PC, and lets LGKeys control older TVs.' + #13#10#13#10 +
+    'Windows will ask for administrator approval.',
+    False, False);
+  CompanionPage.Add('Install LGTV Companion');
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = CompanionPage.ID) and not CompanionMissing;
+end;
+
+function CompanionWanted: Boolean;
+var
+  I: Integer;
+begin
+  Result := not WizardSilent and CompanionPage.Values[0];
+  if WizardSilent then
+    for I := 1 to ParamCount do
+      if CompareText(ParamStr(I), '/INSTALLCOMPANION') = 0 then
+        Result := True;
+  Result := Result and CompanionMissing;
+end;
+
+{ LGKeys is already in place here, and whatever happens below, Setup exits with 0. }
+procedure InstallCompanion;
+var
+  Code, Show: Integer;
+begin
+  CompanionTried := True;
+  WizardForm.StatusLabel.Caption := 'Installing LGTV Companion...';
+  { Windows shows its approval prompt in front only for a visible program. }
+  if WizardSilent then
+    Show := SW_HIDE
+  else
+    Show := SW_SHOWNORMAL;
+  if Exec(ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe'),
+    'install --id JPersson77.LGTVCompanion -e --source winget --disable-interactivity',
+    '', Show, ewWaitUntilTerminated, Code) then
+    Log(Format('winget exited with code %d.', [Code]))
+  else
+    Log('winget could not start: ' + SysErrorMessage(Code));
+  if CompanionMissing then
+    Log('LGTV Companion was not installed. Get it from {#CompanionUrl}');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and CompanionFailed then
+    WizardForm.FinishedLabel.Caption := 'LGKeys is installed. LGTV Companion could not be installed.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -110,6 +179,8 @@ begin
     SaveSettingsFolder;
   if (CurStep = ssPostInstall) and MoveSignIn then
     RegWriteStringValue(HKCU, RunKey, 'LGKeys', ExpandConstant('"{app}\LGKeys.exe" --tray'));
+  if (CurStep = ssPostInstall) and CompanionWanted then
+    InstallCompanion;
 end;
 
 function CloseLGKeys: Boolean;
@@ -176,6 +247,8 @@ begin
   Result := MemoDirInfo + NewLine + NewLine + 'Settings folder:' + NewLine + Space + ChosenSettingsFolder;
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + NewLine + MemoTasksInfo;
+  if CompanionWanted then
+    Result := Result + NewLine + NewLine + 'Also install:' + NewLine + Space + 'LGTV Companion';
 end;
 
 { A copy in another folder would stay behind without an entry in Installed apps. }
@@ -215,7 +288,25 @@ begin
       mbError, MB_OK, IDOK);
 end;
 
-{ Deletes only what LGKeys made. The folder may hold other files of the person's. }
+{ The TVs paired by LGKeys, and copies it kept of a file it could not read. }
+procedure DeleteTVs;
+var
+  Folder: String;
+  Found: TFindRec;
+begin
+  Folder := ExpandConstant(TVsFolder);
+  DeleteFile(Folder + '\TVs.json');
+  if FindFirst(Folder + '\TVs.old*.json', Found) then
+  begin
+    repeat
+      DeleteFile(Folder + '\' + Found.Name);
+    until not FindNext(Found);
+    FindClose(Found);
+  end;
+  RemoveDir(Folder);
+end;
+
+{ Deletes only what LGKeys made. The folders may hold other files of the person's. }
 procedure DeleteSettings;
 var
   Folder: String;
@@ -226,6 +317,7 @@ begin
     DeleteFile(AddBackslash(Folder) + SettingsFile);
     RemoveDir(Folder); { Does nothing unless it is empty. }
   end;
+  DeleteTVs;
   RegDeleteKeyIncludingSubkeys(HKCU, OwnKey);
 end;
 
@@ -241,6 +333,6 @@ begin
     if CompareText(Command, ExpandConstant('"{app}\LGKeys.exe" --tray')) = 0 then
       RegDeleteValue(HKCU, RunKey, 'LGKeys');
   if not UninstallSilent then
-    if MsgBox('Delete your LGKeys settings too?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    if MsgBox('Delete your LGKeys settings and saved TVs too?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DeleteSettings;
 end;
