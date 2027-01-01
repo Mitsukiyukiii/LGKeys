@@ -100,6 +100,10 @@ fn draw_all() {
         ("add-accept", false, Status::Ready, 1, 1),
         ("add-declined", false, Status::Ready, 1, 1),
         ("add-no-answer", true, Status::Ready, 1, 1),
+        ("add-bad-address", false, Status::Ready, 1, 1),
+        ("add-timed-out", false, Status::Ready, 1, 1),
+        ("add-refused", false, Status::Ready, 1, 1),
+        ("add-not-saved", false, Status::Ready, 1, 1),
         ("advanced-dark", false, Status::Ready, 2, 0),
         ("advanced-light", true, Status::Ready, 2, 0),
     ] {
@@ -122,6 +126,10 @@ fn draw_all() {
             "add-accept" => AddStep::Accept,
             "add-declined" => AddStep::Declined,
             "add-no-answer" => AddStep::NoAnswer,
+            "add-bad-address" => AddStep::BadAddress,
+            "add-timed-out" => AddStep::TimedOut,
+            "add-refused" => AddStep::Refused,
+            "add-not-saved" => AddStep::NotSaved,
             _ => AddStep::Closed,
         });
         ui.set_tab(tab);

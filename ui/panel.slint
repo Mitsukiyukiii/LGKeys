@@ -257,6 +257,7 @@ export component PanelWindow inherits Window {
     callback choose-appearance(int);
     callback toggle-snap();
     callback search-tvs();
+    callback look-up-tv(string);
     callback pair-tv(int);
     callback retry-pairing();
     callback cancel-adding();
@@ -686,6 +687,9 @@ export component PanelWindow inherits Window {
                 name: root.adding;
                 search => {
                     root.search-tvs();
+                }
+                look-up(address) => {
+                    root.look-up-tv(address);
                 }
                 pair(i) => {
                     root.pair-tv(i);

@@ -385,3 +385,39 @@ export component Dropdown inherits Press {
         }
     }
 }
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    width: 180px;
+    height: 32px;
+    border-radius: 3px;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Look.ink : Look.control;
+    background: Look.bg;
+
+    if root.text == "": Label {
+        x: 12px;
+        height: 100%;
+        text: root.hint;
+        font-size: 15px;
+        color: Look.mute;
+    }
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: 100%;
+        single-line: true;
+        font-size: 15px;
+        color: Look.ink;
+        vertical-alignment: center;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        accepted => {
+            root.accepted();
+        }
+    }
+}

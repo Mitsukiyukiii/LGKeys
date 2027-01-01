@@ -1,7 +1,7 @@
 // Finding and pairing a TV. Cancel, Try again and Pair share the right edge.
-import { Look, Label, Action, Heading, Row } from "./parts.slint";
+import { Look, Label, Action, Heading, Row, Field } from "./parts.slint";
 
-export enum AddStep { closed, searching, found, none, accept, declined, no-answer, failed }
+export enum AddStep { closed, searching, found, none, bad-address, connecting, accept, declined, timed-out, refused, no-answer, not-saved }
 
 export struct FoundTv {
     name: string,
@@ -15,10 +15,59 @@ export component AddTv {
     // The TV being paired.
     in property <string> name;
     callback search();
+    callback look-up(string);
     callback pair(int);
     callback retry();
     callback cancel();
-    property <bool> listing: root.step == AddStep.searching || root.step == AddStep.found;
+    property <bool> choosing: root.step == AddStep.searching || root.step == AddStep.found || root.step == AddStep.none || root.step == AddStep.bad-address;
+    property <bool> waiting: root.step == AddStep.connecting || root.step == AddStep.accept;
+
+    pure function message() -> string {
+        if (root.step == AddStep.none) {
+            return "No TV found";
+        }
+        if (root.step == AddStep.bad-address) {
+            return "That isn’t a home network address";
+        }
+        if (root.step == AddStep.connecting) {
+            return "Connecting to " + root.name + "…";
+        }
+        if (root.step == AddStep.accept) {
+            return "Accept LGKeys on " + root.name;
+        }
+        if (root.step == AddStep.declined) {
+            return "Declined on the TV";
+        }
+        if (root.step == AddStep.timed-out) {
+            return "Nobody accepted on the TV";
+        }
+        if (root.step == AddStep.refused) {
+            return root.name + " refused LGKeys";
+        }
+        if (root.step == AddStep.no-answer) {
+            return root.name + " not responding";
+        }
+        if (root.step == AddStep.not-saved) {
+            return "Couldn’t save the TV on this PC";
+        }
+        return "";
+    }
+
+    pure function help() -> string {
+        if (root.step == AddStep.none) {
+            return "Turn it on and use the same network.";
+        }
+        if (root.step == AddStep.bad-address) {
+            return "It should look like 192.168.1.20.";
+        }
+        if (root.step == AddStep.accept) {
+            return "Use the TV remote.";
+        }
+        if (root.step == AddStep.no-answer) {
+            return "Check that it’s on.";
+        }
+        return "";
+    }
 
     Heading {
         x: 0;
@@ -36,11 +85,11 @@ export component AddTv {
         }
     }
 
-    if root.listing: Flickable {
+    if root.step == AddStep.found: Flickable {
         x: 0;
         y: 40px;
         width: parent.width;
-        height: parent.height - self.y;
+        height: 138px;
         viewport-height: root.found.length * 46px;
 
         for tv[i] in root.found: Row {
@@ -59,22 +108,49 @@ export component AddTv {
         }
     }
 
-    if !root.listing: Row {
+    if root.message() != "": Row {
         y: 40px;
         width: parent.width;
-        label: root.step == AddStep.none ? "No TV found" : root.step == AddStep.accept ? "Accept the request on " + root.name : root.step == AddStep.declined ? root.name + " declined the request" : root.step == AddStep.no-answer ? "No answer from " + root.name : "Couldn’t pair with " + root.name;
-        hint: root.step == AddStep.none ? "Turn it on and use the same network." : root.step == AddStep.accept ? "Use the TV remote." : "";
+        label: root.message();
+        hint: root.help();
         accessible-role: text;
         accessible-label: self.label + ". " + self.hint;
         accessible-live-region: polite;
 
-        if root.step != AddStep.accept: Action {
+        if !root.waiting && root.step != AddStep.bad-address: Action {
             text: root.step == AddStep.none ? "Search again" : "Try again";
             clicked => {
                 if (root.step == AddStep.none) {
                     root.search();
                 } else {
                     root.retry();
+                }
+            }
+        }
+    }
+
+    // For a TV the search misses.
+    if root.choosing: Row {
+        y: 182px;
+        width: parent.width;
+        label: "Not listed?";
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            address := Field {
+                label: "TV IP address";
+                hint: "IP address";
+                accepted => {
+                    root.look-up(address.text);
+                }
+            }
+
+            Action {
+                text: "Find";
+                enabled: address.text != "" && root.step != AddStep.searching;
+                clicked => {
+                    root.look-up(address.text);
                 }
             }
         }
