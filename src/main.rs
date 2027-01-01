@@ -408,6 +408,7 @@ mod companion;
 mod direct;
 #[cfg(windows)]
 mod folders;
+mod hdmi;
 #[cfg(windows)]
 mod lan;
 mod recovery;

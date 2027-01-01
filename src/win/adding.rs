@@ -154,7 +154,7 @@ impl App {
                 .map(|tv| {
                     let mut result = row(tv);
                     if tv.known.is_some() {
-                        let alias = labels::load(&[tv.mac]).alias;
+                        let alias = labels::load(&[tv.mac]);
                         if !alias.is_empty() {
                             result.name = alias.into();
                         }

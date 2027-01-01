@@ -1,5 +1,4 @@
-//! Names and PC display connections belong to this user on this PC.
-//! Keep them beside ActiveTV, separate from settings and pairing keys.
+//! Keep aliases beside ActiveTV, separate from settings and pairing keys.
 use super::*;
 use crate::tvs::{identity, parse_mac, Mac};
 use json::{object, JsonValue};
@@ -8,13 +7,6 @@ const OWN: PCWSTR = w!("Software\\LGKeys");
 const LABELS: PCWSTR = w!("TVLabels");
 const LIMIT: usize = 64 * 1024;
 const UNAVAILABLE: &str = "Couldn’t save TV details on this PC.";
-
-#[derive(Default)]
-pub(super) struct Label {
-    pub alias: String,
-    // Unknown, no connection, then HDMI 1 through 4. Never changes the TV input.
-    pub input: i32,
-}
 
 fn read() -> Result<JsonValue, &'static str> {
     let mut data = vec![0u8; LIMIT];
@@ -55,55 +47,48 @@ fn find<'a>(data: &'a JsonValue, macs: &[Mac]) -> Result<Option<&'a str>, &'stat
     Ok(first.map(|(id, _)| id))
 }
 
-fn check(alias: &str, input: i32) -> Result<(), &'static str> {
+fn check(alias: &str) -> Result<(), &'static str> {
     if alias.chars().count() > 36 || alias.chars().any(char::is_control) {
         return Err("Use a single line of up to 36 characters.");
-    }
-    if !(0..=5).contains(&input) {
-        return Err("Choose a PC display connection.");
     }
     Ok(())
 }
 
-fn label(data: &JsonValue, macs: &[Mac]) -> Option<Label> {
+fn label(data: &JsonValue, macs: &[Mac]) -> Option<String> {
     let entry = &data[find(data, macs).ok()??];
     let alias = entry["alias"].as_str()?;
-    let input = entry["input"].as_i32()?;
-    check(alias, input).ok()?;
-    Some(Label {
-        alias: alias.into(),
-        input,
-    })
+    check(alias).ok()?;
+    Some(alias.into())
 }
 
-pub(super) fn load(macs: &[Mac]) -> Label {
+pub(super) fn load(macs: &[Mac]) -> String {
     read()
         .ok()
         .and_then(|data| label(&data, macs))
         .unwrap_or_default()
 }
 
-fn update(data: &mut JsonValue, macs: &[Mac], alias: &str, input: i32) -> Result<(), &'static str> {
+fn update(data: &mut JsonValue, macs: &[Mac], alias: &str) -> Result<(), &'static str> {
     if macs.is_empty() {
         return Err("This TV has no hardware address.");
     }
     let alias = alias.trim();
-    check(alias, input)?;
+    check(alias)?;
     let mut known = macs.to_vec();
     if let Some(old) = find(data, macs)?.map(str::to_owned) {
         known.extend(old.split('+').filter_map(parse_mac));
         data.remove(&old);
     }
-    if !alias.is_empty() || input != 0 {
-        data[identity(&known, "").as_str()] = object! { "alias": alias, "input": input };
+    if !alias.is_empty() {
+        data[identity(&known, "").as_str()] = object! { "alias": alias };
     }
     Ok(())
 }
 
-pub(super) fn save(macs: &[Mac], alias: &str, input: i32) -> Result<(), &'static str> {
+pub(super) fn save(macs: &[Mac], alias: &str) -> Result<(), &'static str> {
     // Read again so an unavailable or unreadable value is never replaced with defaults.
     let mut data = read()?;
-    update(&mut data, macs, alias, input)?;
+    update(&mut data, macs, alias)?;
     let text = data.dump();
     if text.len() > LIMIT {
         return Err(UNAVAILABLE);
@@ -131,32 +116,32 @@ mod tests {
     const C: Mac = [2, 0, 0, 0, 0, 3];
 
     #[test]
-    fn labels_follow_either_adapter_and_can_be_cleared_independently() {
+    fn aliases_follow_either_adapter_and_ignore_old_manual_inputs() {
         let mut data = object! {};
-        update(&mut data, &[A, B], "  Bedroom ☀  ", 5).unwrap();
-        update(&mut data, &[C], "Living room", 1).unwrap();
+        let id = identity(&[A, B], "");
+        data[id.as_str()] = object! { "alias": "Bedroom", "input": 5 };
+        update(&mut data, &[C], "Living room").unwrap();
         let mut data = json::parse(&data.dump()).unwrap();
-        assert_eq!(label(&data, &[B]).unwrap().alias, "Bedroom ☀");
-        update(&mut data, &[B], "", 5).unwrap();
-        assert_eq!(label(&data, &[A]).unwrap().input, 5);
-        assert!(label(&data, &[A]).unwrap().alias.is_empty());
-        update(&mut data, &[A], "", 0).unwrap();
+        assert_eq!(label(&data, &[B]).unwrap(), "Bedroom");
+        update(&mut data, &[B], "  Bedroom ☀  ").unwrap();
+        assert_eq!(label(&data, &[A]).unwrap(), "Bedroom ☀");
+        assert!(!data[id.as_str()].has_key("input"));
+        update(&mut data, &[A], "").unwrap();
         assert!(label(&data, &[B]).is_none());
-        assert_eq!(label(&data, &[C]).unwrap().alias, "Living room");
+        assert_eq!(label(&data, &[C]).unwrap(), "Living room");
     }
 
     #[test]
     fn invalid_edits_and_ambiguous_tvs_do_not_change_labels() {
         let mut data = object! {};
-        update(&mut data, &[A], "TV", 0).unwrap();
-        update(&mut data, &[B], "TV", 3).unwrap();
+        update(&mut data, &[A], "TV").unwrap();
+        update(&mut data, &[B], "TV").unwrap();
         let before = data.clone();
         assert!(label(&data, &[A, B]).is_none());
-        assert!(update(&mut data, &[A, B], "TV", 4).is_err());
-        assert!(update(&mut data, &[], "TV", 0).is_err());
-        assert!(update(&mut data, &[A], "TV", 6).is_err());
-        assert!(update(&mut data, &[B], "TV\nTV", 0).is_err());
-        assert!(update(&mut data, &[B], &"a".repeat(37), 0).is_err());
+        assert!(update(&mut data, &[A, B], "TV").is_err());
+        assert!(update(&mut data, &[], "TV").is_err());
+        assert!(update(&mut data, &[B], "TV\nTV").is_err());
+        assert!(update(&mut data, &[B], &"a".repeat(37)).is_err());
         assert_eq!(data, before);
     }
 }

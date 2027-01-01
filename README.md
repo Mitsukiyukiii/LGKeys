@@ -52,9 +52,11 @@ LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the 
 
 Choose **Add TV** on first launch or in **Settings → TV connection**. Choose **Pair** next to your TV and accept LGKeys with the TV remote. If your TV isn't listed, enter its IP address and choose **Find**. Use **Switch TV** to choose a saved TV or select it again to reconnect.
 
-Under **TV connection**, type an optional **Alias** and press Enter or click away. Clear it to use the original name. **PC display** records how you connected the PC, such as HDMI 4 or no display connection. It starts as Unknown. The label never switches inputs. Brightness control uses the network and can work without a video cable. **Network details** shows the TV’s IP and MAC addresses.
+Under **TV connection**, type an optional **Alias** and press Enter or click away. Clear it to use the original name. **Network details** shows the TV’s IP and MAC addresses.
 
-Aliases and display labels stay on this PC under the current Windows account in `HKCU\Software\LGKeys\TVLabels`. They follow the TV’s hardware address and are excluded from settings files.
+**PC display** shows the HDMI port this PC connects to. LGKeys reads it from Windows when there’s one saved TV and one active LG TV display with a direct HDMI connection. It shows **Unknown** if there are multiple TVs or the port can’t be determined. This is a best guess because Windows can give different TVs the same name. LGKeys never switches inputs. Brightness control uses the network and can work without a video cable.
+
+Aliases stay on this PC under the current Windows account in `HKCU\Software\LGKeys\TVLabels`. They follow the TV’s hardware address and are excluded from settings files. LGKeys ignores older manual display labels and doesn’t save detected ports.
 
 LGKeys automatically uses existing LGTV Companion pairings. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV in both places shows once. LGKeys prefers its own pairing. If that pairing is lost, select the same TV again to use its existing Companion pairing. **Paired with** in Settings shows which pairing is in use. A TV marked **Via Companion** in search doesn't need a second pairing.
 

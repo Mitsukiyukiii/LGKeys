@@ -102,11 +102,7 @@ fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
 fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
     // Alias changes go only to the local label callback. No TV or registry writes.
     let weak = ui.as_weak();
-    ui.on_label_tv(move |name, port| {
-        let ui = weak.unwrap();
-        ui.set_alias(name);
-        ui.set_display(port);
-    });
+    ui.on_label_tv(move |name| weak.unwrap().set_alias(name));
     click(window, 250., 294.);
     press_key(window, "D");
     click(window, 430., 294.);
@@ -120,7 +116,7 @@ fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
     assert_eq!(ui.get_alias().as_str(), "D");
     click(window, 720., 248.);
     click(window, 720., 316.);
-    assert_eq!(ui.get_display(), 1);
+    assert_eq!(ui.get_display().as_str(), "HDMI 3");
     assert_eq!(ui.get_alias().as_str(), "D");
 
     let chosen = Rc::new(Cell::new(None));
@@ -310,7 +306,7 @@ fn draw_all() {
             }
             .into(),
         );
-        ui.set_display(if name == "network-only" { 1 } else { 5 });
+        ui.set_display(if name == "network-only" { "" } else { "HDMI 3" }.into());
         let editor = ui.global::<ui::ShortcutEditor>();
         editor.set_picker(false);
         editor.set_conflict("".into());

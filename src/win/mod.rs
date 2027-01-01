@@ -27,6 +27,7 @@ mod ui {
 use ui::{AddStep, FoundTv, HotkeyView, Look, PanelWindow, TvOption};
 
 mod adding;
+mod display;
 mod keys;
 mod labels;
 mod logo;
@@ -68,6 +69,7 @@ struct App {
     offset: Cell<(i32, i32)>,
     tvs: tvs::Tvs,
     options: RefCell<Vec<tvs::Tv>>,
+    display_scan: Cell<display::Scan>,
     adder: add::Adder<lan::Windows, direct::Unpaired>,
     adding: RefCell<adding::Search>,
     // From when the list of TVs was last shown.
@@ -118,17 +120,11 @@ unsafe fn work_area(monitor: HMONITOR) -> RECT {
     info.rcWork
 }
 
-fn tv_options(list: &[tvs::Tv], labels: &[labels::Label]) -> Vec<TvOption> {
+fn tv_options(list: &[tvs::Tv], labels: &[String]) -> Vec<TvOption> {
     let names: Vec<_> = list
         .iter()
         .zip(labels)
-        .map(|(tv, label)| {
-            if label.alias.is_empty() {
-                &tv.name
-            } else {
-                &label.alias
-            }
-        })
+        .map(|(tv, alias)| if alias.is_empty() { &tv.name } else { alias })
         .collect();
     list.iter()
         .zip(&names)
@@ -296,6 +292,7 @@ impl App {
         self.ui.set_tv(current.map_or(-1, |i| i as i32));
         self.options.replace(list);
         self.show_labels();
+        self.refresh_display();
     }
 
     fn show_labels(&self) {
@@ -306,18 +303,17 @@ impl App {
         self.ui
             .set_can_label(list.get(current).is_some_and(|tv| !tv.macs.is_empty()));
         self.ui
-            .set_alias(selected.map_or("", |l| l.alias.as_str()).into());
-        self.ui.set_display(selected.map_or(0, |l| l.input));
+            .set_alias(selected.map_or("", String::as_str).into());
         let options = tv_options(&list, &labels);
         self.ui.set_tvs(ModelRc::new(VecModel::from(options)));
     }
 
-    fn label_tv(&self, alias: &str, input: i32) {
+    fn label_tv(&self, alias: &str) {
         let index = self.ui.get_tv() as usize;
         let result = {
             let options = self.options.borrow();
             let Some(tv) = options.get(index) else { return };
-            labels::save(&tv.macs, alias, input)
+            labels::save(&tv.macs, alias)
         };
         match result {
             Ok(()) => {
@@ -545,6 +541,12 @@ impl App {
                 DestroyIcon(old);
                 self.restyle();
             }
+            WM_DISPLAYCHANGE | WM_DEVICECHANGE
+                if (msg == WM_DISPLAYCHANGE || wp == DBT_DEVNODES_CHANGED as usize)
+                    && self.ui.window().is_visible() =>
+            {
+                self.refresh_display();
+            }
             WM_CLOSE => self.hide(),
             WM_DESTROY => {
                 self.adder.cancel();
@@ -566,7 +568,7 @@ impl App {
             ui.on_commit(|| self.commit());
             ui.on_nudge(|level| self.nudge(level));
             ui.on_cancel_edit(|| self.cancel_edit());
-            ui.on_label_tv(|alias, input| self.label_tv(&alias, input));
+            ui.on_label_tv(|alias| self.label_tv(&alias));
             ui.on_retry(|| self.retry());
             ui.on_disconnect(|| self.disconnect());
             ui.on_reconnect(|| self.reconnect());
@@ -707,6 +709,7 @@ pub fn run() -> Result<(), String> {
             offset: Cell::new((0, 0)),
             tvs,
             options: RefCell::default(),
+            display_scan: Cell::default(),
             adder,
             adding: RefCell::default(),
             stamp: Cell::default(),

@@ -375,16 +375,11 @@ export component PanelWindow inherits Window {
     in property <bool> mismatch;
     in property <string> alias;
     in property <bool> can-label;
-    in property <int> display;
+    in property <string> display;
     in-out property <bool> network;
     in-out property <bool> horizon;
-    callback label-tv(string, int);
+    callback label-tv(string);
     callback cancel-edit();
-    property <[TvOption]> displays: [
-        {name: "Unknown", available: true}, {name: "No connection", available: true},
-        {name: "HDMI 1", available: true}, {name: "HDMI 2", available: true},
-        {name: "HDMI 3", available: true}, {name: "HDMI 4", available: true}
-    ];
 
     title: "LGKeys";
     no-frame: true;
@@ -443,8 +438,8 @@ export component PanelWindow inherits Window {
             state := Label {
                 x: title.x + title.width + 10px; height: 100%;
                 text: root.first-tv ? "" : root.offline ? root.connection
-                    : root.display == 0 ? (root.failed && !root.mismatch ? "" : root.connection)
-                    : root.display == 1 ? "Network only" : root.displays[root.display].name;
+                    : root.failed && !root.mismatch ? ""
+                    : root.display == "" ? root.connection : root.display;
                 font-size: 13px; color: Look.mute;
             }
         }
@@ -765,7 +760,7 @@ export component PanelWindow inherits Window {
                         hint: root.tv-name;
                         owner: root.tv;
                         done => { panel.focus(); }
-                        change(alias) => { root.label-tv(alias, root.display); }
+                        change(alias) => { root.label-tv(alias); }
                     }
                 }
 
@@ -797,14 +792,9 @@ export component PanelWindow inherits Window {
 
                 Heading { text: "Connection"; }
 
-                if root.can-label: Row {
-                    label: "PC display"; hint: "Label only";
-                    Dropdown {
-                        label: "PC display";
-                        options: root.displays;
-                        current: root.display;
-                        chosen(i) => { root.label-tv(root.alias, i); }
-                    }
+                if root.tv >= 0: Row {
+                    label: "PC display";
+                    value: root.display == "" ? "Unknown" : root.display;
                 }
 
                 if root.tv >= 0: Row {
