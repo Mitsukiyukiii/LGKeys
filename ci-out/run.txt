@@ -1,7 +1,7 @@
 size: 9.82 MB
-tray only: private 3 MB, working set 18.4 MB, cpu 0.02 s
+tray only: private 3.1 MB, working set 18.4 MB, cpu 0.08 s
 alive after open: True
-open: private 5.1 MB, working set 24.8 MB, cpu 0.06 s
+open: private 5.2 MB, working set 24.8 MB, cpu 0.11 s
 --- simple
 window 'LGKeys' 132,350,880,358
   Image '' focus=False 160,361,22,22
@@ -171,7 +171,7 @@ press Settings: not found
 press Settings: not found
 alive after Esc: True
 windows after Esc: Winit Thread Event Target
-hidden again: private 6.7 MB, working set 27.1 MB, cpu 0.16 s
+hidden again: private 6.8 MB, working set 27.1 MB, cpu 0.12 s
 cpu over 10 s hidden: 0 s
 press Settings: ok
 press App: not found

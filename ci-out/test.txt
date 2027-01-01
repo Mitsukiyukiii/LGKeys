@@ -1,20 +1,20 @@
-exit 0, 19 s
+exit 0, 18 s
 warning: LGKeys@0.3.0: The property 'viewport-height' has been deprecated: Please use 'content-height' instead
 warning: LGKeys@0.3.0:   --> D:\a\LGKeys\LGKeys\ui\add-tv.slint:93:9
 warning: LGKeys@0.3.0:    |
 warning: LGKeys@0.3.0: 93 |         viewport-height: root.found.length * 46px;
 warning: LGKeys@0.3.0:    |         ^^^^^^^^^^^^^^^
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.41s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.64s
      Running unittests src\main.rs (target\debug\build\LGKeys/fff82b560adf3788\out\LGKeys-fff82b560adf3788.exe)
 
 running 41 tests
 test backend::tests::invalid_and_expired_requests_never_connect ... ok
-test backend::tests::failed_read_reports_the_fallback_error ... ok
 test backend::tests::changed_identity_blocks_existing_session_and_cli ... ok
 test backend::tests::idle_socket_is_probed_before_choosing_the_write_route ... ok
+test backend::tests::failed_read_reports_the_fallback_error ... ok
 test backend::tests::one_session_serves_reads_writes_and_model ... ok
-test backend::tests::unavailable_before_write_uses_cli_until_cooldown_ends ... ok
 test backend::tests::uncertain_write_is_verified_without_resending ... ok
+test backend::tests::unavailable_before_write_uses_cli_until_cooldown_ends ... ok
 test companion::tests::alias_blocks_both_routes_even_when_direct_is_unavailable ... ok
 test companion::tests::malformed_or_incompatible_settings_are_cli_only ... ok
 test companion::tests::reads_only_the_selected_pairing ... ok
@@ -50,5 +50,5 @@ test recovery::tests::stale_cached_hint_cannot_suppress_discovery ... ok
 test win::screens::every_state_of_the_window_draws ... ok
 test recovery::tests::a_repeated_arp_request_still_finds_a_live_or_moved_tv ... ok
 
-test result: ok. 40 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.61s
+test result: ok. 40 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.62s
 
