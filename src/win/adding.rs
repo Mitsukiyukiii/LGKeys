@@ -97,7 +97,12 @@ impl App {
             let Some(tv) = options.get(self.ui.get_tv() as usize).filter(|tv| tv.own) else {
                 return;
             };
-            self.ui.set_adding(tv.name.as_str().into());
+            let alias = self.ui.get_alias();
+            self.ui.set_adding(if alias.is_empty() {
+                tv.name.as_str().into()
+            } else {
+                alias
+            });
             self.adding.borrow_mut().repair = Some(tv.id.clone());
             self.adder.pair_again(&tv.id);
         });
@@ -144,7 +149,19 @@ impl App {
             self.clear_search();
         }
         if let Adding::Found(list) = state {
-            let rows: Vec<_> = list.iter().map(row).collect();
+            let rows: Vec<_> = list
+                .iter()
+                .map(|tv| {
+                    let mut result = row(tv);
+                    if tv.known.is_some() {
+                        let alias = labels::load(&[tv.mac]).alias;
+                        if !alias.is_empty() {
+                            result.name = alias.into();
+                        }
+                    }
+                    result
+                })
+                .collect();
             self.adding.borrow_mut().found = list;
             self.ui.set_found(ModelRc::new(VecModel::from(rows)));
         }

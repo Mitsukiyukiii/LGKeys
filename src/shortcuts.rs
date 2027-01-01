@@ -8,6 +8,7 @@ pub const ALT: u8 = 1;
 pub const CTRL: u8 = 2;
 pub const SHIFT: u8 = 4;
 pub const WIN: u8 = 8;
+pub const DEFAULT_MODS: u8 = CTRL | ALT;
 const MODS: [(u8, &str); 4] = [(CTRL, "Ctrl"), (ALT, "Alt"), (SHIFT, "Shift"), (WIN, "Win")];
 
 // Virtual key codes with the names of a US keyboard.
@@ -39,7 +40,27 @@ const NAMED: &[(u32, &str)] = &[
     (0x6d, "Num -"),
     (0x6e, "Num ."),
     (0x6f, "Num /"),
+    (0xad, "Mute"),
+    (0xae, "Volume down"),
+    (0xaf, "Volume up"),
+    (0xb0, "Next track"),
+    (0xb1, "Previous track"),
+    (0xb2, "Stop"),
+    (0xb3, "Play / pause"),
 ];
+
+/// The input picker puts controller buttons first. Use virtual keys, not labels,
+/// as a layout-dependent label may also occur on a different key.
+pub fn picker_keys() -> Vec<u32> {
+    (0xad..=0xb3)
+        .chain(0x7c..=0x87)
+        .chain((0x20..=0xff).filter(|&k| !standalone(k) && key_name(k).is_some()))
+        .collect()
+}
+
+pub fn standalone(key: u32) -> bool {
+    matches!(key, 0x7c..=0x87 | 0xad..=0xb3)
+}
 
 fn key_name(key: u32) -> Option<String> {
     match key {
@@ -66,16 +87,14 @@ impl Combo {
             .map(|(_, name)| name)
     }
 
-    /// Two short lines for a shade, such as "Ctrl Alt" and "3".
-    pub fn lines(self, key: &str) -> (String, String) {
-        let mut names: Vec<_> = self.mod_names().collect();
-        let mut rest = names.split_off(names.len().min(2));
-        rest.push(key);
-        (names.join(" "), rest.join(" "))
-    }
-
     pub fn name(self) -> String {
         key_name(self.key).unwrap_or_default()
+    }
+
+    pub fn label(self, key: &str) -> String {
+        let mut parts: Vec<_> = self.mod_names().collect();
+        parts.push(key);
+        parts.join(" + ")
     }
 
     fn to_text(self) -> String {
@@ -106,7 +125,7 @@ impl Combo {
         let moves = (0x20..=0x2e).contains(&self.key);
         if key_name(self.key).is_none() {
             Err("That key can’t be a hotkey. Try another.")
-        } else if self.mods & !SHIFT == 0 && !(0x7c..=0x87).contains(&self.key) {
+        } else if self.mods & !SHIFT == 0 && !standalone(self.key) {
             Err("Add Ctrl, Alt or Win to that key.")
         } else if self.mods == CTRL && (letter || moves) {
             Err("Other apps need that one. Add Alt or Shift.")
@@ -141,6 +160,8 @@ pub struct Hotkey {
     /// The level to set, or how far to move.
     pub amount: u8,
     pub combo: Combo,
+    /// Whether this shortcut follows future changes to the default modifiers.
+    pub linked: bool,
 }
 
 impl Hotkey {
@@ -168,17 +189,25 @@ pub fn defaults() -> Hotkeys {
             Some(0) => (Kind::Lower, 10, 0xbd),
             Some(_) => (Kind::Raise, 10, 0xbb),
         };
-        let mods = CTRL | ALT;
         Hotkey {
             kind,
             amount,
-            combo: Combo { mods, key },
+            combo: Combo {
+                mods: DEFAULT_MODS,
+                key,
+            },
+            linked: true,
         }
     })
 }
 
 /// Give one hotkey new keys, unless they are unsuitable or already taken.
-pub fn assign(hotkeys: &mut Hotkeys, index: usize, combo: Combo) -> Result<(), String> {
+pub fn assign(
+    hotkeys: &mut Hotkeys,
+    index: usize,
+    combo: Combo,
+    linked: bool,
+) -> Result<(), String> {
     combo.check()?;
     if let Some((_, other)) = hotkeys
         .iter()
@@ -188,7 +217,16 @@ pub fn assign(hotkeys: &mut Hotkeys, index: usize, combo: Combo) -> Result<(), S
         return Err(format!("Already used for {}.", other.describe()));
     }
     hotkeys[index].combo = combo;
+    hotkeys[index].linked = linked;
     Ok(())
+}
+
+pub fn swap(hotkeys: &mut Hotkeys, first: usize, second: usize) {
+    let other = hotkeys[second];
+    hotkeys[second].combo = hotkeys[first].combo;
+    hotkeys[second].linked = hotkeys[first].linked;
+    hotkeys[first].combo = other.combo;
+    hotkeys[first].linked = other.linked;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -208,6 +246,7 @@ const APPEARANCES: [(Appearance, &str); 3] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub hotkeys: Hotkeys,
+    pub default_mods: u8,
     pub appearance: Appearance,
     pub snap: bool,
     pub increment: u8,
@@ -217,10 +256,49 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             hotkeys: defaults(),
+            default_mods: DEFAULT_MODS,
             appearance: Appearance::default(),
             snap: true,
             increment: 10,
         }
+    }
+}
+
+impl Settings {
+    /// A single reset follows the current group. Reset all restores Ctrl+Alt.
+    pub fn reset_combo(&self, slot: usize) -> Combo {
+        let original = defaults()[slot].combo;
+        let linked = Combo {
+            mods: self.default_mods,
+            ..original
+        };
+        // A controller-only profile may have no modifiers for ordinary keys.
+        if linked.check().is_ok() {
+            linked
+        } else {
+            original
+        }
+    }
+
+    pub fn with_modifiers(mut self, mods: u8) -> Result<Self, String> {
+        for h in &mut self.hotkeys {
+            if h.linked {
+                h.combo.mods = mods;
+                h.combo
+                    .check()
+                    .map_err(|why| format!("{} — {why}", h.combo.name()))?;
+            }
+        }
+        for (i, h) in self.hotkeys.iter().enumerate() {
+            if self.hotkeys[..i].iter().any(|other| other.combo == h.combo) {
+                return Err(format!(
+                    "{} is already in use. Change that shortcut first.",
+                    h.combo.to_text()
+                ));
+            }
+        }
+        self.default_mods = mods;
+        Ok(self)
     }
 }
 
@@ -234,6 +312,9 @@ pub fn to_json(settings: &Settings) -> String {
             let mut entry = JsonValue::new_object();
             entry[h.kind.field()] = h.amount.into();
             entry["keys"] = h.combo.to_text().into();
+            if h.linked != (h.combo.mods == settings.default_mods && !standalone(h.combo.key)) {
+                entry["linked"] = h.linked.into();
+            }
             entry
         })
         .collect();
@@ -243,6 +324,9 @@ pub fn to_json(settings: &Settings) -> String {
         .map(|(_, name)| *name);
     // A list, so later versions can hold several sets of hotkeys.
     let mut profile = object! { name: "Default" };
+    if settings.default_mods != DEFAULT_MODS {
+        profile["defaultModifiers"] = settings.default_mods.into();
+    }
     profile["hotkeys"] = list.into();
     let mut root = object! {
         app: "LGKeys",
@@ -296,7 +380,15 @@ pub fn from_json(text: &str, base: &Settings) -> Result<Settings, String> {
     if root["profiles"].len() != 1 {
         return Err("This file should hold one set of hotkeys.".into());
     }
-    let list = &root["profiles"][0]["hotkeys"];
+    let profile = &root["profiles"][0];
+    let default_mods = match &profile["defaultModifiers"] {
+        JsonValue::Null => DEFAULT_MODS,
+        v => v
+            .as_u8()
+            .filter(|&m| m <= 15)
+            .ok_or("Invalid default modifiers.")?,
+    };
+    let list = &profile["hotkeys"];
     if !list.is_array() || list.len() != COUNT {
         return Err(format!("This file should list {COUNT} hotkeys."));
     }
@@ -313,6 +405,15 @@ pub fn from_json(text: &str, base: &Settings) -> Result<Settings, String> {
             .and_then(Combo::parse)
             .ok_or_else(|| bad("the keys aren’t valid."))?;
         slot.combo.check().map_err(bad)?;
+        slot.linked = match &entry["linked"] {
+            JsonValue::Null => slot.combo.mods == default_mods && !standalone(slot.combo.key),
+            v => v
+                .as_bool()
+                .ok_or_else(|| bad("invalid link to default modifiers."))?,
+        };
+        if slot.linked && slot.combo.mods != default_mods {
+            return Err(bad("the default modifiers don’t match."));
+        }
     }
     for (i, h) in hotkeys.iter().enumerate() {
         if hotkeys[..i].iter().any(|other| other.combo == h.combo) {
@@ -321,6 +422,7 @@ pub fn from_json(text: &str, base: &Settings) -> Result<Settings, String> {
     }
     Ok(Settings {
         hotkeys,
+        default_mods,
         appearance,
         snap,
         increment,
@@ -362,6 +464,7 @@ mod tests {
         for (appearance, _) in APPEARANCES {
             let settings = Settings {
                 hotkeys,
+                default_mods: DEFAULT_MODS,
                 appearance,
                 snap: true,
                 increment: 7,
@@ -464,13 +567,110 @@ mod tests {
     fn keys_cannot_be_used_twice() {
         let mut hotkeys = defaults();
         assert_eq!(
-            assign(&mut hotkeys, 3, combo("Ctrl+Alt+4")),
+            assign(&mut hotkeys, 3, combo("Ctrl+Alt+4"), true),
             Err("Already used for 40.".into())
         );
         assert_eq!(hotkeys, defaults());
-        assign(&mut hotkeys, 3, combo("Ctrl+Alt+3")).unwrap();
-        assign(&mut hotkeys, 12, combo("F15")).unwrap();
+        assign(&mut hotkeys, 3, combo("Ctrl+Alt+3"), true).unwrap();
+        assign(&mut hotkeys, 12, combo("F15"), false).unwrap();
         assert_eq!(hotkeys[12].combo.to_text(), "F15");
+    }
+
+    #[test]
+    fn picker_includes_each_supported_key_once() {
+        let mut keys = picker_keys();
+        assert_eq!(keys[0], combo("Mute").key);
+        keys.sort_unstable();
+        let expected: Vec<_> = (0..=0xff).filter(|&k| key_name(k).is_some()).collect();
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn media_keys_work_alone_and_survive_export() {
+        let mut settings = Settings::default();
+        for (index, key) in (0xad..=0xb3).enumerate() {
+            let press = Combo { key, mods: 0 };
+            assign(&mut settings.hotkeys, index, press, false).unwrap();
+            assert_eq!(press.label(&press.name()), press.name());
+        }
+        assert_eq!(
+            from_json(&to_json(&settings), &Settings::default()),
+            Ok(settings)
+        );
+        assert!(combo("A").check().is_err());
+        assert!(combo("Shift+Space").check().is_err());
+    }
+
+    #[test]
+    fn changing_defaults_preserves_overrides_even_when_the_masks_match() {
+        let mut settings = Settings::default();
+        assign(&mut settings.hotkeys, 11, combo("F14"), false).unwrap();
+        assign(&mut settings.hotkeys, 12, combo("Ctrl+9"), false).unwrap();
+        assert!(settings.with_modifiers(CTRL).is_err());
+        assert!(settings.with_modifiers(0).is_err());
+        assert_eq!(settings.hotkeys[1].combo, combo("Ctrl+Alt+1"));
+        assign(&mut settings.hotkeys, 12, combo("Ctrl+Alt+F15"), true).unwrap();
+        let changed = settings.with_modifiers(CTRL).unwrap();
+        assert_eq!(changed.hotkeys[1].combo, combo("Ctrl+1"));
+        assert_eq!(changed.hotkeys[11].combo, combo("F14"));
+        assert_eq!(
+            from_json(&to_json(&changed), &Settings::default()),
+            Ok(changed)
+        );
+        let mut custom = changed.with_modifiers(ALT | WIN).unwrap();
+        assign(&mut custom.hotkeys, 12, combo("Alt+Win+F2"), false).unwrap();
+        let restored = from_json(&to_json(&custom), &Settings::default()).unwrap();
+        let next = restored.with_modifiers(DEFAULT_MODS).unwrap();
+        assert_eq!(next.hotkeys[12].combo, combo("Alt+Win+F2"));
+        assert!(!next.hotkeys[12].linked);
+        assert_eq!(next.hotkeys[1].combo, combo("Ctrl+Alt+1"));
+    }
+
+    #[test]
+    fn resetting_one_key_uses_the_current_modifiers() {
+        let mut settings = Settings::default().with_modifiers(CTRL).unwrap();
+        assign(&mut settings.hotkeys, 11, combo("F14"), false).unwrap();
+        let reset = settings.reset_combo(11);
+        assert_eq!(reset, combo("Ctrl+-"));
+        assign(&mut settings.hotkeys, 11, reset, true).unwrap();
+        assert_eq!(
+            settings.with_modifiers(ALT).unwrap().hotkeys[11].combo,
+            combo("Alt+-")
+        );
+        settings.default_mods = 0;
+        assert_eq!(settings.reset_combo(11), combo("Ctrl+Alt+-"));
+    }
+
+    #[test]
+    fn swap_moves_only_the_keys_and_their_links() {
+        let mut keys = defaults();
+        assign(&mut keys, 11, combo("F14"), false).unwrap();
+        let original = keys;
+        swap(&mut keys, 7, 11);
+        assert_eq!(keys[7].combo, combo("F14"));
+        assert!(!keys[7].linked);
+        assert_eq!((keys[7].kind, keys[7].amount), (Kind::Set, 70));
+        assert_eq!(keys[11].combo, combo("Ctrl+Alt+7"));
+        assert!(keys[11].linked);
+        assert_eq!((keys[11].kind, keys[11].amount), (Kind::Lower, 10));
+        swap(&mut keys, 7, 11);
+        assert_eq!(keys, original);
+    }
+
+    #[test]
+    fn old_profiles_infer_links_and_invalid_links_are_rejected() {
+        let mut file = json::parse(&to_json(&Settings::default())).unwrap();
+        file["profiles"][0]["hotkeys"][11]["keys"] = "F14".into();
+        let loaded = from_json(&file.dump(), &Settings::default()).unwrap();
+        assert!(loaded.hotkeys[0].linked);
+        assert!(!loaded.hotkeys[11].linked);
+        for bad in [JsonValue::from(true), "no".into(), 1.into()] {
+            file["profiles"][0]["hotkeys"][11]["linked"] = bad;
+            assert!(from_json(&file.dump(), &Settings::default()).is_err());
+        }
+        file["profiles"][0]["hotkeys"][11].remove("linked");
+        file["profiles"][0]["defaultModifiers"] = 16.into();
+        assert!(from_json(&file.dump(), &Settings::default()).is_err());
     }
 
     #[test]
@@ -509,16 +709,12 @@ mod tests {
     }
 
     #[test]
-    fn shade_lines_stay_short() {
-        let lines = |text: &str| {
-            let c = combo(text);
-            c.lines(&c.name())
-        };
-        assert_eq!(lines("Ctrl+Alt+3"), ("Ctrl Alt".into(), "3".into()));
+    fn editor_shows_the_local_key_label_and_optional_modifiers() {
+        assert_eq!(combo("Ctrl+Alt+3").label("3"), "Ctrl + Alt + 3");
         assert_eq!(
-            lines("Ctrl+Alt+Shift+3"),
-            ("Ctrl Alt".into(), "Shift 3".into())
+            combo("Ctrl+Alt+Shift+;").label("Ö"),
+            "Ctrl + Alt + Shift + Ö"
         );
-        assert_eq!(lines("F14"), (String::new(), "F14".into()));
+        assert_eq!(combo("F14").label("F14"), "F14");
     }
 }

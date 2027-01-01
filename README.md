@@ -23,15 +23,14 @@ Unfinished work happens on the [`dev` branch](https://github.com/Mitsukiyukiii/L
 
 Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
-- Drag the slider, or click a shade. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
-- The slider snaps to steps of 10 by default. In **Settings → App**, type a step from 1 to 100 or turn off **Snap slider** for a smooth track without ticks. Hold **Shift** while dragging to temporarily reverse snapping. Both ends stay reachable, and hotkeys keep their own steps.
-- **Advanced** lists what is planned. None of it works yet.
+- Drag the slider or use the arrow keys. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. Use the cog to open or close Settings.
+- The slider snaps to steps of 10 by default. In **Settings → Options**, type a step from 1 to 100 or turn off **Snap slider** for a smooth track without ticks. Hold **Shift** while dragging to temporarily reverse snapping. Both ends stay reachable, and hotkeys keep their own steps.
+- **Options** includes sign-in startup, appearance, settings files and **Exit**. **About** includes feedback and planned features.
 - **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
-- Close the window or press **Esc** to keep the hotkeys running. Click the TV icon in the system tray to reopen it.
-- **Settings** has starting at sign-in, appearance, slider snapping, the TV's details, **Disconnect** and **Exit**, which releases the hotkeys. A shade marked **Hotkey in use** means another app has those keys.
+- Close the window to keep shortcuts running in the tray. **Esc** backs out of an edit or Settings and closes the compact window to the tray. Click the TV icon in the system tray to reopen it.
 - Sign-in startup is optional and uses the current executable path. Turn it off before moving or deleting the app. For a silent launch, use `LGKeys.exe --tray`.
 
-### Hotkeys
+### Shortcuts
 
 By default, hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For minimum brightness, press the key left of **1** without Shift.
 
@@ -41,13 +40,21 @@ By default, hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For mini
 
 **Ctrl + Alt + plus** and **Ctrl + Alt + minus** move the brightness by 10. Quick taps add up, and the TV only gets the last value.
 
-**Settings → Hotkeys** changes the brightness and the keys of each one, and **Reset** puts either back. Keys need Ctrl, Alt or Win, except F13 to F24, which work alone. **Export** saves your hotkeys, appearance and slider choice to a JSON file you can share or import on another PC.
+In **Settings → Shortcuts**, choose a tile to edit the level or step size and its shortcut. Click **Edit** to record a key, or **Choose input** to pick one. **Test shortcut** applies it to your TV. An exclamation mark means the shortcut is in use. You can swap conflicting shortcuts, reset a value or key, and undo edits.
+
+**Default modifiers** change all linked shortcuts together. A dot marks a separate binding. Media buttons and F13–F24 can work alone. Ordinary keys need Ctrl, Alt or Win to keep everyday typing available. Windows or another app may already use a shortcut.
+
+**Options → Export** saves your shortcuts, appearance and slider choices to a JSON file. Older builds may not recognize media buttons.
 
 LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the folder you chose during setup. Neither file holds anything about your TV, its address or its pairing. If a folder you chose goes missing, LGKeys says so and uses the defaults without saving until it is back.
 
 ## TV connection
 
 Choose **Add TV** on first launch or in **Settings → TV connection**. Choose **Pair** next to your TV and accept LGKeys with the TV remote. If your TV isn't listed, enter its IP address and choose **Find**. Use **Switch TV** to choose a saved TV or select it again to reconnect.
+
+Under **TV connection**, type an optional **Alias** and press Enter or click away. Clear it to use the original name. **PC display** records how you connected the PC, such as HDMI 4 or no display connection. It starts as Unknown. The label never switches inputs. Brightness control uses the network and can work without a video cable. **Network details** shows the TV’s IP and MAC addresses.
+
+Aliases and display labels stay on this PC under the current Windows account in `HKCU\Software\LGKeys\TVLabels`. They follow the TV’s hardware address and are excluded from settings files.
 
 LGKeys automatically uses existing LGTV Companion pairings. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV in both places shows once. LGKeys prefers its own pairing. If that pairing is lost, select the same TV again to use its existing Companion pairing. **Paired with** in Settings shows which pairing is in use. A TV marked **Via Companion** in search doesn't need a second pairing.
 

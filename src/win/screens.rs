@@ -28,6 +28,15 @@ fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
     }
 }
 
+fn press_key(window: &MinimalSoftwareWindow, key: &str) {
+    for event in [
+        WindowEvent::KeyPressed { text: key.into() },
+        WindowEvent::KeyReleased { text: key.into() },
+    ] {
+        window.dispatch_event_with_result(event).unwrap();
+    }
+}
+
 fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
     let weak = ui.as_weak();
     ui.on_toggle_snap(move || {
@@ -51,29 +60,22 @@ fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
         (1, 66., 66),
     ] {
         ui.set_increment(step);
-        let start = 28. + (824. - 60.) / 22.;
-        let x = start + (880. - 2. * start) * at / 100.;
-        click(window, x, 216.);
+        let start = 194.;
+        let x = start + (824. - start) * at / 100.;
+        click(window, x, 97.);
         assert_eq!(level.take(), Some(expected), "step {step}, position {at}");
     }
     ui.set_increment(7);
-    click(window, 398., 563.);
+    click(window, 390., 340.);
     assert!(!ui.get_snap());
-    click(window, 561., 216.);
+    click(window, 194. + (824. - 194.) * 0.66, 97.);
     assert_eq!(level.take(), Some(66));
-    click(window, 398., 563.);
+    click(window, 390., 340.);
     assert!(ui.get_snap());
     assert_eq!(ui.get_increment(), 7);
-    let press = |key: &str| {
-        for event in [
-            WindowEvent::KeyPressed { text: key.into() },
-            WindowEvent::KeyReleased { text: key.into() },
-        ] {
-            window.dispatch_event_with_result(event).unwrap();
-        }
-    };
-    for (x, y) in [(85., 563.), (440., 475.), (570., 216.), (380., 518.)] {
-        click(window, 340., 563.);
+    let press = |key: &str| press_key(window, key);
+    for (x, y) in [(85., 340.), (430., 288.), (570., 97.), (380., 294.)] {
+        click(window, 330., 340.);
         press("3");
         assert_eq!(ui.get_increment(), 3);
         click(window, x, y);
@@ -84,12 +86,12 @@ fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
             "increment still focused after {x}, {y}"
         );
     }
-    click(window, 340., 563.);
+    click(window, 330., 340.);
     press("4");
     press("\n");
     press("5");
     assert_eq!(ui.get_increment(), 4, "Enter should finish editing");
-    click(window, 340., 563.);
+    click(window, 330., 340.);
     for key in ["2", "5", "0"] {
         press(key);
     }
@@ -98,27 +100,50 @@ fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
 }
 
 fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
+    // Alias changes go only to the local label callback. No TV or registry writes.
+    let weak = ui.as_weak();
+    ui.on_label_tv(move |name, port| {
+        let ui = weak.unwrap();
+        ui.set_alias(name);
+        ui.set_display(port);
+    });
+    click(window, 250., 294.);
+    press_key(window, "D");
+    click(window, 430., 294.);
+    assert_eq!(ui.get_alias().as_str(), "D");
+    click(window, 250., 294.);
+    press_key(window, "Z");
+    press_key(
+        window,
+        &slint::SharedString::from(slint::platform::Key::Escape),
+    );
+    assert_eq!(ui.get_alias().as_str(), "D");
+    click(window, 720., 248.);
+    click(window, 720., 316.);
+    assert_eq!(ui.get_display(), 1);
+    assert_eq!(ui.get_alias().as_str(), "D");
+
     let chosen = Rc::new(Cell::new(None));
     let result = chosen.clone();
     ui.on_choose_tv(move |i| result.set(Some(i)));
     // Switch TV, then the current row, another row and a disabled row.
-    for (y, expected) in [(506., Some(0)), (538., Some(1)), (570., None)] {
-        click(window, 715., 471.);
-        click(window, 715., y);
+    for (y, expected) in [(284., Some(0)), (316., Some(1)), (348., None)] {
+        click(window, 320., 248.);
+        click(window, 320., y);
         assert_eq!(chosen.take(), expected);
     }
     click(window, 440., 470.); // Dismiss the popup.
     let calls = Rc::new(Cell::new(0));
     let count = calls.clone();
     ui.on_search_tvs(move || count.set(count.get() + 1));
-    click(window, 675., 563.);
+    click(window, 480., 386.);
     assert_eq!(calls.get(), 1);
 
-    // Leave Add TV through a tab, Advanced or the Settings toggle.
+    // Leave Add TV through a tab or the Settings toggle.
     let cancellations = Rc::new(Cell::new(0));
     let count = cancellations.clone();
     ui.on_cancel_adding(move || count.set(count.get() + 1));
-    for (i, (x, y)) in [(40., 385.), (790., 165.), (675., 165.)]
+    for (i, (x, y)) in [(40., 158.), (260., 158.), (796., 22.)]
         .into_iter()
         .enumerate()
     {
@@ -154,6 +179,7 @@ fn draw_all() {
     let mut custom = shortcuts::defaults();
     custom[3].amount = 35;
     for (slot, key, mods) in [(4, 0x53, 7), (11, 0x7d, 0), (12, 0x7e, 0)] {
+        custom[slot].linked = false;
         custom[slot].combo = shortcuts::Combo { mods, key };
     }
     ui.set_name("LG G5".into());
@@ -164,12 +190,16 @@ fn draw_all() {
     ui.set_ip("192.168.1.50".into());
     ui.set_mac("02:00:00:12:34:56".into());
     ui.set_tvs(ModelRc::new(VecModel::from(
-        [("Living room", true), ("Bedroom", true), ("Garage", false)]
-            .map(|(name, available)| TvOption {
-                name: name.into(),
-                available,
-            })
-            .to_vec(),
+        [
+            ("Bedroom LG G5", true),
+            ("Living Room LG 7SB", true),
+            ("Garage", false),
+        ]
+        .map(|(name, available)| TvOption {
+            name: name.into(),
+            available,
+        })
+        .to_vec(),
     )));
     ui.set_tv(0);
     ui.set_at_sign_in(true);
@@ -244,8 +274,11 @@ fn draw_all() {
         ("add-refused", false, Status::Ready, 1, 1),
         ("add-not-saved", false, Status::Ready, 1, 1),
         ("add-check-saved", false, Status::Ready, 1, 1),
-        ("advanced-dark", false, Status::Ready, 2, 0),
-        ("advanced-light", true, Status::Ready, 2, 0),
+        ("horizon", false, Status::Ready, 1, 0),
+        ("network-only", true, Status::Ready, 1, 1),
+        ("mismatch", false, Status::Mismatch, 0, 0),
+        ("picker", false, Status::Ready, 1, 2),
+        ("conflict", true, Status::Ready, 1, 2),
     ] {
         let mut p = Panel::new();
         let first = p.request(None);
@@ -261,12 +294,38 @@ fn draw_all() {
             p.finish(first.revision, Ok(level));
         }
         p.status = state;
+        if state == Status::Mismatch {
+            p.requested = Some(80);
+        }
+        ui.set_mismatch(state == Status::Mismatch);
+        ui.set_horizon(name == "horizon");
+        ui.set_network(name == "network-only");
+        ui.set_tv(if name == "network-only" { 1 } else { 0 });
+        ui.set_can_label(name != "first-tv");
+        ui.set_alias(
+            if name == "network-only" {
+                "Living Room LG 7SB"
+            } else {
+                "Bedroom LG G5"
+            }
+            .into(),
+        );
+        ui.set_display(if name == "network-only" { 1 } else { 5 });
+        let editor = ui.global::<ui::ShortcutEditor>();
+        editor.set_picker(false);
+        editor.set_conflict("".into());
+        if name == "picker" {
+            keys::prepare_picker(&ui, custom[11].combo, 3);
+        }
+        if name == "conflict" {
+            editor.set_conflict("Ctrl + Alt + 1 already controls 10%. Swap shortcuts?".into());
+        }
         ui.set_setup(p.help().is_some());
         ui.set_snap(!matches!(name, "free-slider" | "settings-light"));
         ui.set_increment(if name == "snap" { 7 } else { 10 });
         ui.set_first_tv(name == "first-tv");
         ui.set_paired_with(
-            if name == "repair-companion" {
+            if matches!(name, "repair-companion" | "network-only") {
                 "LGTV Companion"
             } else {
                 "LGKeys"
@@ -282,14 +341,28 @@ fn draw_all() {
             }
             .into(),
         );
-        let changed = name == "hotkeys-custom";
+        let changed = matches!(name, "hotkeys-custom" | "picker");
         let hotkeys = if changed {
             custom
         } else {
             shortcuts::defaults()
         };
-        ui.set_hotkeys(keys::views(&hotkeys, !(1 << 7)));
-        ui.set_hotkey(if changed { 4 } else { 7 });
+        editor.set_linked_count(if changed { 10 } else { 13 });
+        ui.set_hotkeys(keys::views(
+            &hotkeys,
+            if name == "hotkeys-light" {
+                !(1 << 7)
+            } else {
+                u32::MAX
+            },
+        ));
+        ui.set_hotkey(if name == "hotkeys-custom" {
+            4
+        } else if name == "hotkeys-light" {
+            7
+        } else {
+            11
+        });
         ui.set_known(p.shown().is_some());
         ui.set_level(p.shown().unwrap_or(0).into());
         ui.set_connection(p.connection().into());
@@ -330,8 +403,20 @@ fn draw_all() {
         }));
         // A blank picture means the window or its fonts did not load.
         let first = pixels[width * 20 + 4];
-        let drawn = pixels.iter().filter(|&&p| p != first).count();
-        assert!(drawn > width * height / 20, "{name} looks blank");
+        // The flat layout leaves most of the window empty. Check each region
+        // separately so a title alone can't make an empty panel pass.
+        let has_content = |start: usize, end: usize| {
+            pixels[width * start..width * end]
+                .chunks_exact(width)
+                .filter(|line| line[20..width - 20].iter().filter(|&&p| p != first).count() > 14)
+                .count()
+                >= 6
+        };
+        assert!(has_content(5, 62), "{name} has no title");
+        assert!(has_content(68, 190), "{name} has no brightness controls");
+        if section == 1 {
+            assert!(has_content(286, height - 4), "{name} has no settings");
+        }
         fs::write(
             folder.join(format!("{name}.bmp")),
             bitmap(&pixels, width, height),
@@ -341,11 +426,24 @@ fn draw_all() {
             let started = Rc::new(Cell::new(false));
             let result = started.clone();
             ui.on_search_tvs(move || result.set(true));
-            click(&window, 210., 127.);
+            click(&window, 165., 79.);
             assert!(started.get());
             assert_eq!((ui.get_section(), ui.get_tab()), (1, 1));
         } else if name == "settings-tv" {
             check_tv_controls(&ui, &window);
+        } else if name == "hotkeys-dark" {
+            let selected = Rc::new(Cell::new(-1));
+            let result = selected.clone();
+            ui.on_select_hotkey(move |id| result.set(id));
+            for i in 0..13 {
+                click(&window, 55. + 62.3 * i as f32, 270.);
+                assert_eq!(selected.take(), i);
+            }
+            let picker = Rc::new(Cell::new(false));
+            let result = picker.clone();
+            editor.on_choose_input(move || result.set(true));
+            click(&window, 775., 336.);
+            assert!(picker.get());
         } else if name == "snap" {
             check_snap(&ui, &window);
         }

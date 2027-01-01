@@ -28,6 +28,7 @@ use ui::{AddStep, FoundTv, HotkeyView, Look, PanelWindow, TvOption};
 
 mod adding;
 mod keys;
+mod labels;
 mod logo;
 mod package;
 #[cfg(test)]
@@ -48,8 +49,8 @@ const COMMIT: usize = 1;
 const FRONT: usize = 2;
 const WATCH: usize = 3;
 // These match ui/panel.slint.
-const COMPACT: (i32, i32) = (728, 284);
-const EXPANDED: (i32, i32) = (880, 650);
+const COMPACT: (i32, i32) = (448, 132);
+const EXPANDED: (i32, i32) = (860, 526);
 
 struct App {
     hwnd: HWND,
@@ -117,6 +118,39 @@ unsafe fn work_area(monitor: HMONITOR) -> RECT {
     info.rcWork
 }
 
+fn tv_options(list: &[tvs::Tv], labels: &[labels::Label]) -> Vec<TvOption> {
+    let names: Vec<_> = list
+        .iter()
+        .zip(labels)
+        .map(|(tv, label)| {
+            if label.alias.is_empty() {
+                &tv.name
+            } else {
+                &label.alias
+            }
+        })
+        .collect();
+    list.iter()
+        .zip(&names)
+        .enumerate()
+        .map(|(i, (tv, name))| {
+            let duplicate = names
+                .iter()
+                .filter(|n| n.eq_ignore_ascii_case(name))
+                .count()
+                > 1;
+            TvOption {
+                name: if duplicate {
+                    format!("{} · {}", i + 1, name).into()
+                } else {
+                    name.as_str().into()
+                },
+                available: tv.selectable(),
+            }
+        })
+        .collect()
+}
+
 impl App {
     fn sync(&self) {
         let p = self.panel.borrow();
@@ -126,6 +160,7 @@ impl App {
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
+        ui.set_mismatch(p.status == Status::Mismatch);
         ui.set_offline(p.status == Status::Disconnected);
         self.pairing_status(&p);
     }
@@ -238,6 +273,12 @@ impl App {
         let tv = self.tvs.active_in(&list);
         let current = list.iter().position(|other| Some(other) == tv);
         let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
+        let previous = self.options.borrow();
+        if previous.get(self.ui.get_tv() as usize).map(|t| &t.id) != tv.map(|t| &t.id) {
+            self.ui.set_model("Unknown".into());
+            self.ui.set_name("LG TV".into());
+        }
+        drop(previous);
         self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
         self.ui.set_paired_with(
             match tv {
@@ -253,13 +294,40 @@ impl App {
         self.ui
             .set_mac(known(tv.and_then(|tv| tv.macs.first()).map(tvs::mac_text)));
         self.ui.set_tv(current.map_or(-1, |i| i as i32));
-        let options = list.iter().map(|tv| TvOption {
-            name: tv.name.as_str().into(),
-            available: tv.selectable(),
-        });
-        self.ui
-            .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
         self.options.replace(list);
+        self.show_labels();
+    }
+
+    fn show_labels(&self) {
+        let list = self.options.borrow();
+        let labels: Vec<_> = list.iter().map(|tv| labels::load(&tv.macs)).collect();
+        let current = self.ui.get_tv() as usize;
+        let selected = labels.get(current);
+        self.ui
+            .set_can_label(list.get(current).is_some_and(|tv| !tv.macs.is_empty()));
+        self.ui
+            .set_alias(selected.map_or("", |l| l.alias.as_str()).into());
+        self.ui.set_display(selected.map_or(0, |l| l.input));
+        let options = tv_options(&list, &labels);
+        self.ui.set_tvs(ModelRc::new(VecModel::from(options)));
+    }
+
+    fn label_tv(&self, alias: &str, input: i32) {
+        let index = self.ui.get_tv() as usize;
+        let result = {
+            let options = self.options.borrow();
+            let Some(tv) = options.get(index) else { return };
+            labels::save(&tv.macs, alias, input)
+        };
+        match result {
+            Ok(()) => {
+                self.show_labels();
+                unsafe {
+                    self.update_tray();
+                }
+            }
+            Err(why) => error(why),
+        }
     }
 
     unsafe fn choose_tv(&self, index: i32) {
@@ -392,6 +460,7 @@ impl App {
     }
 
     unsafe fn hide(&self) {
+        self.cancel_edit();
         self.cancel_adding();
         if !self.has_icon.get() {
             DestroyWindow(self.hwnd);
@@ -496,7 +565,8 @@ impl App {
         unsafe {
             ui.on_commit(|| self.commit());
             ui.on_nudge(|level| self.nudge(level));
-            ui.on_apply(|level| self.send(Some(level.clamp(0, 100) as u8)));
+            ui.on_cancel_edit(|| self.cancel_edit());
+            ui.on_label_tv(|alias, input| self.label_tv(&alias, input));
             ui.on_retry(|| self.retry());
             ui.on_disconnect(|| self.disconnect());
             ui.on_reconnect(|| self.reconnect());
@@ -604,6 +674,8 @@ pub fn run() -> Result<(), String> {
         ui.set_name("LG TV".into());
         ui.set_model("Unknown".into());
         ui.set_version(env!("CARGO_PKG_VERSION").into());
+        ui.set_tv(-1);
+        ui.set_hotkey(11);
 
         let (tx, rx) = mpsc::channel();
         let address = hwnd as usize;
@@ -645,12 +717,18 @@ pub fn run() -> Result<(), String> {
         a.sync();
         a.has_icon.set(a.notify(NIM_ADD));
         let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
+        let unavailable = a.keys.first_unavailable();
+        if let Some(index) = unavailable {
+            a.ui.set_section(1);
+            a.ui.set_tab(keys::HOTKEYS_TAB);
+            a.ui.set_hotkey(index);
+        }
         if let Some(why) = &problem {
             a.ui.set_section(1);
             a.ui.set_tab(keys::HOTKEYS_TAB);
             a.note(why, true);
         }
-        if !quiet || !a.has_icon.get() || !a.keys.all_free() || problem.is_some() {
+        if !quiet || !a.has_icon.get() || unavailable.is_some() || problem.is_some() {
             a.open();
         }
         slint::run_event_loop_until_quit().map_err(|e| format!("The LGKeys window stopped: {e}"))

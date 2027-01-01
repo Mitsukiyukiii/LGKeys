@@ -1,47 +1,19 @@
-// Settings > Hotkeys: pick a hotkey, then change its brightness or keys.
-import { Look, Label, Press, Action, Heading, Row } from "./parts.slint";
+// Settings > Shortcuts
+import { Look, Label, Press } from "./parts.slint";
+import { ComboBox, Palette } from "std-widgets.slint";
 
 export struct HotkeyView {
     // The level to set, or how far to move.
     amount: int,
     // 0 sets a level, -1 goes down and 1 goes up.
     direction: int,
-    // The keys on two lines for a shade, and on one.
-    top: string,
-    bottom: string,
+    // Full binding for the editor and abbreviated key for the keycap.
     keys: string,
+    legend: string,
+    linked: bool,
     free: bool,
     amount-changed: bool,
     keys-changed: bool,
-}
-
-component Pick inherits Press {
-    in property <string> text;
-    in property <string> label;
-    in property <bool> on;
-    height: 32px;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-checkable: true;
-    accessible-checked: root.on;
-    accessible-action-default => {
-        root.clicked();
-    }
-
-    Rectangle {
-        border-radius: 3px;
-        background: root.on ? Look.ink : root.hover ? Look.line : Look.soft;
-    }
-
-    Label {
-        width: 100%;
-        height: 100%;
-        text: root.text;
-        font-size: 15px;
-        font-weight: root.on ? 600 : 400;
-        horizontal-alignment: center;
-        color: root.on ? Look.bg : Look.ink;
-    }
 }
 
 component Nudge inherits Press {
@@ -56,18 +28,13 @@ component Nudge inherits Press {
         root.clicked();
     }
 
-    Rectangle {
-        border-radius: 3px;
-        background: root.hover && root.enabled ? Look.line : Look.soft;
-    }
-
     Label {
         width: 100%;
         height: 100%;
         text: root.text;
         font-size: 20px;
         horizontal-alignment: center;
-        color: root.enabled ? Look.ink : Look.mute;
+        color: !root.enabled ? Look.mute : root.hover ? Look.accent : Look.ink;
     }
 }
 
@@ -111,9 +78,13 @@ export component Amount {
     Rectangle {
         x: root.buttons ? 44px : 0px;
         width: 52px;
-        border-radius: 3px;
-        border-width: input.has-focus ? 2px : 1px;
-        border-color: input.has-focus ? Look.ink : Look.control;
+        Rectangle {
+            x: root.buttons ? -44px : 0px;
+            width: root.width;
+            y: root.height - 1px;
+            height: 1px;
+            background: input.has-focus ? Look.accent : Look.control;
+        }
 
         input := TextInput {
             width: 100%;
@@ -161,155 +132,345 @@ export component Amount {
     }
 }
 
+// Shared by the panel and the editor, so escape and tab changes cancel the same edit.
+export global ShortcutEditor {
+    in property <int> defaults: 3;
+    in property <int> linked-count: 13;
+    in property <bool> can-undo;
+    in property <bool> picker;
+    in property <[string]> ordered-keys;
+    in property <int> key-index;
+    in property <int> key-mods;
+    in property <string> chosen;
+    in property <string> conflict;
+    callback set-defaults(int);
+    callback choose-input();
+    callback pick-key(int);
+    callback pick-mods(int);
+    callback apply();
+    callback cancel();
+    callback swap();
+    callback link();
+    callback undo();
+    callback test();
+}
+
+component Flat inherits Press {
+    in property <string> text;
+    in property <bool> primary;
+    in property <int> size: 14;
+    height: 32px;
+    width: name.preferred-width + 10px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    name := Label {
+        height: 100%;
+        text: root.text;
+        color: root.enabled && (root.primary || root.hover) ? Look.accent : Look.mute;
+        font-size: root.size * 1px;
+        font-weight: root.primary ? 600 : 500;
+        opacity: root.enabled ? 1 : 0.55;
+    }
+}
+
+component Modifiers {
+    in property <int> mask;
+    callback change(int);
+    width: 256px;
+    height: 32px;
+    for name[i] in ["None", "Ctrl", "Alt", "Shift", "Win"]: Press {
+        property <int> bit: [0, 2, 1, 4, 8][i];
+        property <bool> active: i == 0 ? root.mask == 0 : mod(floor(root.mask / max(self.bit, 1)), 2) == 1;
+        x: i * 51px;
+        width: 47px;
+        height: 32px;
+        accessible-role: button;
+        accessible-label: name;
+        accessible-checkable: true;
+        accessible-checked: self.active;
+        accessible-action-default => { self.clicked(); }
+        clicked => {
+            root.change(i == 0 ? 0 : self.active ? root.mask - self.bit : root.mask + self.bit);
+        }
+        Label {
+            width: 100%;
+            height: 100%;
+            text: name;
+            horizontal-alignment: center;
+            color: parent.hover ? Look.accent : parent.active ? Look.ink : Look.mute;
+            font-size: 14px;
+            font-weight: parent.active ? 600 : 400;
+        }
+        if self.active: Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            background: Look.ink;
+        }
+    }
+}
+
+component Caption inherits Label {
+    x: 0;
+    y: 0;
+    height: 24px;
+    font-size: 13px;
+    color: Look.mute;
+}
+
 export component HotkeysTab {
     in property <[HotkeyView]> hotkeys;
     in property <int> selected;
     in property <bool> capturing;
+    in property <bool> can-test;
     in property <string> note;
     in property <bool> note-bad;
     property <HotkeyView> current: root.hotkeys[root.selected];
-
-    callback select(int);
+    property <bool> conflict: ShortcutEditor.conflict != "";
+    property <bool> editing: root.capturing || ShortcutEditor.picker || root.conflict;
     callback change-amount(int);
     callback capture();
     callback reset-amount();
     callback reset-keys();
     callback reset-all();
-    callback export-file();
-    callback import-file();
 
-    for hotkey[i] in root.hotkeys: Pick {
-        property <length> column: (root.width - (root.hotkeys.length - 1) * 6px) / root.hotkeys.length;
-        x: i * (self.column + 6px);
-        y: 0;
-        width: self.column;
-        text: hotkey.direction < 0 ? "Down" : hotkey.direction > 0 ? "Up" : hotkey.amount;
-        label: (hotkey.direction < 0 ? "Brightness down" : hotkey.direction > 0 ? "Brightness up" : "Brightness " + hotkey.amount) + ", " + hotkey.keys;
-        on: i == root.selected;
-        clicked => {
-            root.select(i);
-        }
-    }
-
-    VerticalLayout {
+    Label {
         x: 0;
-        y: 42px;
-        width: 424px;
-        alignment: start;
+        y: 7px;
+        height: 32px;
+        text: "Default modifiers";
+        font-size: 14px;
+        font-weight: 600;
+    }
+    Modifiers {
+        x: 142px;
+        y: 7px;
+        mask: ShortcutEditor.defaults;
+        change(mods) => { ShortcutEditor.set-defaults(mods); }
+    }
+    Caption {
+        y: 11px;
+        width: 100%;
+        horizontal-alignment: right;
+        text: ShortcutEditor.linked-count + (ShortcutEditor.linked-count == 1 ? " linked shortcut" : " linked shortcuts");
+    }
 
-        Heading {
-            text: root.current.direction < 0 ? "Brightness down" : root.current.direction > 0 ? "Brightness up" : "Hotkey for " + root.current.amount;
+    // The panel places its row of thirteen keycaps here.
+    Label {
+        x: 0;
+        y: 129px;
+        height: 32px;
+        text: root.current.direction < 0 ? "Brightness down" : root.current.direction > 0 ? "Brightness up" : "Editing " + root.current.amount + "%";
+        font-size: 16px;
+        font-weight: 600;
+    }
+    if !root.current.free: Label {
+        x: 185px;
+        y: 129px;
+        height: 32px;
+        text: "In use by another app";
+        font-size: 13px;
+        color: Look.bad;
+    }
+    Flat {
+        y: 129px;
+        x: root.width - self.width;
+        text: "Choose input";
+        primary: ShortcutEditor.picker;
+        clicked => { ShortcutEditor.choose-input(); }
+    }
+
+    if !root.editing: Rectangle {
+        y: 167px;
+        height: 108px;
+        Caption {
+            text: root.current.direction == 0 ? "Brightness (%)" : "Step size";
         }
-
-        Row {
-            label: root.current.direction == 0 ? "Brightness" : "Change by";
-
-            HorizontalLayout {
-                spacing: 8px;
-
-                Amount {
-                    value: root.current.amount;
-                    minimum: root.current.direction == 0 ? 0 : 1;
-                    owner: root.selected;
-                    label: root.current.direction == 0 ? "Brightness" : "Change by";
-                    change(amount) => {
-                        root.change-amount(amount);
-                    }
-                }
-
-                Action {
-                    text: "Reset";
-                    accessible-label: "Reset brightness";
-                    enabled: root.current.amount-changed;
-                    clicked => {
-                        root.reset-amount();
-                    }
-                }
+        Flat {
+            x: 100px;
+            y: -4px;
+            text: "Reset";
+            accessible-label: "Reset brightness";
+            size: 12;
+            primary: true;
+            enabled: root.current.amount-changed;
+            clicked => { root.reset-amount(); }
+        }
+        Amount {
+            x: 0;
+            y: 29px;
+            value: root.current.amount;
+            minimum: root.current.direction == 0 ? 0 : 1;
+            owner: root.selected;
+            label: root.current.direction == 0 ? "Preset brightness" : "Step size";
+            change(amount) => { root.change-amount(amount); }
+            accepted => { record.focus(); }
+        }
+        Caption {
+            x: 206px;
+            text: "Shortcut";
+        }
+        Flat {
+            x: 270px;
+            y: -4px;
+            text: "Reset";
+            accessible-label: "Reset keys";
+            size: 12;
+            primary: true;
+            enabled: root.current.keys-changed;
+            clicked => { root.reset-keys(); }
+        }
+        record := Press {
+            x: 206px;
+            y: 29px;
+            width: binding.preferred-width + 48px;
+            height: 32px;
+            accessible-role: button;
+            accessible-label: "Record shortcut, " + root.current.keys;
+            accessible-action-default => { self.clicked(); }
+            clicked => { root.capture(); }
+            binding := Label {
+                x: 0;
+                height: 100%;
+                text: root.current.keys;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            Caption {
+                x: parent.width - 33px;
+                height: 100%;
+                text: "Edit";
+                color: Look.accent;
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: parent.hover ? Look.accent : Look.control;
             }
         }
-
-        Row {
-            label: "Keys";
-            hint: root.capturing ? "Press keys…" : root.current.keys;
-
-            HorizontalLayout {
-                spacing: 8px;
-
-                Action {
-                    text: root.capturing ? "Cancel" : "Change";
-                    accessible-label: root.capturing ? "Cancel" : "Change keys";
-                    open: root.capturing;
-                    clicked => {
-                        root.capture();
-                    }
-                }
-
-                Action {
-                    text: "Reset";
-                    accessible-label: "Reset keys";
-                    enabled: root.current.keys-changed;
-                    clicked => {
-                        root.reset-keys();
-                    }
-                }
-            }
+        if !root.current.linked: Flat {
+            x: 206px;
+            y: 66px;
+            size: 13;
+            text: "Use default modifiers";
+            primary: true;
+            clicked => { ShortcutEditor.link(); }
         }
-
-        Label {
-            height: 54px;
-            vertical-alignment: top;
-            wrap: word-wrap;
-            overflow: elide;
-            text: root.note != "" ? root.note : root.current.free || root.capturing ? "" : "In use by another app";
-            font-size: 14px;
-            color: root.note != "" && !root.note-bad ? Look.mute : Look.bad;
-            accessible-role: text;
-            accessible-label: self.text;
-            accessible-live-region: polite;
+        Flat {
+            x: root.width - self.width;
+            y: 29px;
+            text: "Test shortcut";
+            primary: true;
+            enabled: root.can-test && root.current.free;
+            clicked => { ShortcutEditor.test(); }
         }
     }
 
-    VerticalLayout {
-        x: 462px;
-        y: 42px;
-        width: root.width - 462px;
-        alignment: start;
-
-        Heading {
-            text: "All settings";
+    if root.editing: Rectangle {
+        y: 167px;
+        height: 108px;
+        Rectangle { y: 0; height: 1px; background: Look.line; }
+        if root.capturing: Label {
+            x: 0;
+            y: 15px;
+            height: 36px;
+            text: "Press a key or button";
+            color: Look.accent;
+            font-weight: 600;
         }
-
-        Row {
-            label: "Settings file";
-
-            HorizontalLayout {
-                spacing: 8px;
-
-                Action {
-                    text: "Import";
-                    clicked => {
-                        root.import-file();
-                    }
-                }
-
-                Action {
-                    text: "Export";
-                    clicked => {
-                        root.export-file();
-                    }
-                }
+        if root.conflict: Label {
+            y: 12px;
+            height: 44px;
+            width: 100%;
+            text: ShortcutEditor.conflict;
+            wrap: word-wrap;
+            color: Look.bad;
+            font-size: 14px;
+        }
+        if ShortcutEditor.picker: Rectangle {
+            property <ColorScheme> theme: Look.light ? ColorScheme.light : ColorScheme.dark;
+            init => { Palette.color-scheme = self.theme; }
+            changed theme => { Palette.color-scheme = self.theme; }
+            y: 7px;
+            height: 100px;
+            Caption { text: "Key or button"; }
+            ComboBox {
+                x: 0;
+                y: 24px;
+                width: 184px;
+                height: 34px;
+                accessible-label: "Key or button";
+                model: ShortcutEditor.ordered-keys;
+                current-index: ShortcutEditor.key-index;
+                selected(value) => { ShortcutEditor.pick-key(self.current-index); }
+            }
+            Caption {
+                x: 206px;
+                text: "Modifiers";
+            }
+            Modifiers {
+                x: 206px;
+                y: 24px;
+                mask: ShortcutEditor.key-mods;
+                change(mods) => { ShortcutEditor.pick-mods(mods); }
+            }
+            Label {
+                x: 0;
+                y: 65px;
+                height: 32px;
+                text: ShortcutEditor.chosen;
+                font-size: 14px;
+                font-weight: 600;
             }
         }
-
-        Row {
-            label: "All hotkeys";
-
-            Action {
-                text: "Reset all";
-                clicked => {
-                    root.reset-all();
-                }
+        Flat {
+            x: root.width - self.width - (root.capturing ? 0px : root.conflict ? 140px : 72px);
+            y: 72px;
+            text: "Cancel";
+            clicked => { ShortcutEditor.cancel(); }
+        }
+        if !root.capturing: Flat {
+            x: root.width - self.width;
+            y: 72px;
+            text: root.conflict ? "Swap shortcuts" : "Apply";
+            primary: true;
+            clicked => {
+                if root.conflict { ShortcutEditor.swap(); }
+                else { ShortcutEditor.apply(); }
             }
         }
+    }
+    Rectangle {
+        y: 276px;
+        height: 1px;
+        background: Look.line;
+    }
+    Label {
+        x: 0;
+        y: 279px;
+        width: root.width - 160px;
+        height: 39px;
+        wrap: word-wrap;
+        overflow: elide;
+        text: root.note != "" ? root.note : root.editing ? "" : "Select a key to edit its shortcut.";
+        font-size: 13px;
+        color: root.note-bad ? Look.bad : Look.mute;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    Flat {
+        x: root.width - 136px;
+        y: 282px;
+        text: "Undo";
+        enabled: ShortcutEditor.can-undo;
+        clicked => { ShortcutEditor.undo(); }
+    }
+    Flat {
+        x: root.width - self.width;
+        y: 282px;
+        text: "Reset all";
+        clicked => { root.reset-all(); }
     }
 }

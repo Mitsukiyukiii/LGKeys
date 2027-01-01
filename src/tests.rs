@@ -264,7 +264,7 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     let r = p.request(Some(60));
     assert_eq!(p.say(), "");
     p.finish(r.revision, Ok(40));
-    assert_eq!(p.say(), "TV stayed at 40");
+    assert_eq!(p.say(), "Requested 60% · TV kept 40%");
     assert_eq!((p.shown(), p.level()), (Some(40), Some(60)));
     assert!(p.status.retry());
     let r = p.request(None);

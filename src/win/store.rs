@@ -236,7 +236,12 @@ mod tests {
 
         let (store, problem) = folder.open();
         assert!(problem.unwrap().contains("Can’t find"));
+        // Edits and Undo stay usable in memory even while saving fails.
+        let edited = Settings::default().with_modifiers(shortcuts::CTRL).unwrap();
+        assert!(store.change(edited).is_err());
+        assert_eq!(store.get(), edited);
         assert!(store.change(Settings::default()).is_err());
+        assert_eq!(store.get(), Settings::default());
         assert!(!folder.0.exists());
 
         fs::rename(&away, &folder.0).unwrap();

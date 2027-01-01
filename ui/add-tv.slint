@@ -20,6 +20,7 @@ export component AddTv {
     callback retry();
     callback cancel();
     property <bool> choosing: root.step == AddStep.searching || root.step == AddStep.found || root.step == AddStep.none || root.step == AddStep.bad-address;
+    property <bool> review: root.step == AddStep.not-saved || root.step == AddStep.check-saved;
     property <bool> waiting: root.step == AddStep.connecting || root.step == AddStep.accept;
 
     pure function message() -> string {
@@ -51,7 +52,7 @@ export component AddTv {
             return "Couldn’t save the TV on this PC";
         }
         if (root.step == AddStep.check-saved) {
-            return "Check saved TVs in Settings";
+            return "Check saved TVs before pairing again";
         }
         return "";
     }
@@ -92,7 +93,7 @@ export component AddTv {
         x: 0;
         y: 40px;
         width: parent.width;
-        height: 138px;
+        height: 184px;
         content-height: root.found.length * 46px;
 
         for tv[i] in root.found: Row {
@@ -120,10 +121,12 @@ export component AddTv {
         accessible-label: self.label + ". " + self.hint;
         accessible-live-region: polite;
 
-        if !root.waiting && root.step != AddStep.bad-address && root.step != AddStep.check-saved: Action {
-            text: root.step == AddStep.none ? "Search again" : "Try again";
+        if !root.waiting && root.step != AddStep.bad-address: Action {
+            text: root.review ? "View TVs" : root.step == AddStep.none ? "Search again" : "Try again";
             clicked => {
-                if (root.step == AddStep.none) {
+                if (root.review) {
+                    root.cancel();
+                } else if (root.step == AddStep.none) {
                     root.search();
                 } else {
                     root.retry();
@@ -134,7 +137,7 @@ export component AddTv {
 
     // For a TV the search misses.
     if root.choosing: Row {
-        y: 182px;
+        y: 228px;
         width: parent.width;
         label: "Not listed?";
 

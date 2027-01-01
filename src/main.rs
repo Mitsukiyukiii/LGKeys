@@ -284,7 +284,10 @@ impl Panel {
             (Status::Failed(Failure::PairAgain), _) => "Pairing lost".into(),
             (Status::Failed(Failure::Damaged), _) => "Saved TVs are damaged".into(),
             (Status::Failed(_), _) => "TV not responding".into(),
-            (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
+            (Status::Mismatch, Some(v)) => match self.requested {
+                Some(wanted) => format!("Requested {wanted}% · TV kept {v}%"),
+                None => format!("TV kept {v}%"),
+            },
             (Status::Mismatch, None) => "TV kept another value".into(),
             _ => String::new(),
         }

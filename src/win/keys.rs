@@ -1,5 +1,6 @@
 //! Registers the hotkeys with Windows, lets a person change them, and exports and
 //! imports the settings.
+use super::ui::ShortcutEditor;
 use super::*;
 use crate::shortcuts::{self, Combo, Hotkeys, Kind, Settings, ALT, CTRL, SHIFT, WIN};
 use std::fs;
@@ -23,6 +24,8 @@ pub(super) struct Keys {
     // One bit for each hotkey Windows gave us.
     held: Cell<u32>,
     hook: Cell<Option<HHOOK>>,
+    conflict: Cell<Option<usize>>,
+    undo: RefCell<Vec<(Hotkeys, u8, i32)>>,
 }
 
 // What this keyboard prints on a key whose place depends on the language.
@@ -39,7 +42,15 @@ unsafe fn key_label(combo: Combo) -> String {
 fn view(hotkeys: &Hotkeys, index: usize, free: bool) -> HotkeyView {
     let hotkey = hotkeys[index];
     let normal = shortcuts::defaults()[index];
-    let (top, bottom) = hotkey.combo.lines(&unsafe { key_label(hotkey.combo) });
+    let label = unsafe { key_label(hotkey.combo) };
+    let short = match hotkey.combo.key {
+        0xae => "Vol−",
+        0xaf => "Vol+",
+        0xb0 => "Next",
+        0xb1 => "Prev",
+        0xb3 => "Play",
+        _ => &label,
+    };
     HotkeyView {
         amount: hotkey.amount.into(),
         direction: match hotkey.kind {
@@ -47,13 +58,36 @@ fn view(hotkeys: &Hotkeys, index: usize, free: bool) -> HotkeyView {
             Kind::Lower => -1,
             Kind::Raise => 1,
         },
-        keys: format!("{top} {bottom}").trim().into(),
-        top: top.into(),
-        bottom: bottom.into(),
+        keys: hotkey.combo.label(&label).into(),
+        linked: hotkey.linked,
+        legend: short.into(),
         free,
         amount_changed: hotkey.amount != normal.amount,
-        keys_changed: hotkey.combo != normal.combo,
+        keys_changed: !hotkey.linked || hotkey.combo.key != normal.combo.key,
     }
+}
+
+pub(super) fn prepare_picker(ui: &PanelWindow, combo: Combo, defaults: u8) {
+    let editor = ui.global::<ShortcutEditor>();
+    let codes = shortcuts::picker_keys();
+    let labels: Vec<slint::SharedString> = codes
+        .iter()
+        .map(|&key| {
+            let name = unsafe { key_label(Combo { key, mods: 0 }) };
+            name.into()
+        })
+        .collect();
+    editor.set_ordered_keys(ModelRc::new(VecModel::from(labels)));
+    editor.set_key_index(
+        codes
+            .iter()
+            .position(|k| *k == combo.key)
+            .unwrap_or_default() as i32,
+    );
+    editor.set_defaults(defaults.into());
+    editor.set_key_mods(combo.mods.into());
+    editor.set_chosen(combo.label(&unsafe { key_label(combo) }).into());
+    editor.set_picker(true);
 }
 
 pub(super) fn views(hotkeys: &Hotkeys, held: u32) -> ModelRc<HotkeyView> {
@@ -73,7 +107,7 @@ unsafe extern "system" fn caught(code: i32, key: usize, state: isize) -> isize {
         key as u16,
         VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK
     );
-    if !released && !modifier {
+    if !released && !modifier && state & (1 << 30) == 0 {
         let down = |key: VIRTUAL_KEY| GetKeyState(key.into()) < 0;
         let mut mods = 0;
         for (bit, pressed) in [
@@ -128,9 +162,26 @@ unsafe fn ask_file(owner: HWND, saving: bool) -> Option<PathBuf> {
 }
 
 impl Keys {
-    pub(super) fn all_free(&self) -> bool {
-        self.held.get().count_ones() as usize == shortcuts::COUNT
+    pub(super) fn first_unavailable(&self) -> Option<i32> {
+        (0..shortcuts::COUNT as i32).find(|&i| self.held.get() & (1 << i) == 0)
     }
+}
+
+fn import_prompt(settings: &Settings) -> String {
+    let appearance = match settings.appearance {
+        shortcuts::Appearance::System => "System",
+        shortcuts::Appearance::Dark => "Dark",
+        shortcuts::Appearance::Light => "Light",
+    };
+    let snap = if settings.snap {
+        format!("Steps of {}", settings.increment)
+    } else {
+        "Off".into()
+    };
+    format!(
+        "Replace the current settings and all {} shortcuts?\n\nAppearance: {appearance}\nSnap slider: {snap}\n\nYour TVs and sign-in choice will stay the same.",
+        settings.hotkeys.len()
+    )
 }
 
 impl App {
@@ -145,18 +196,25 @@ impl App {
 
     pub(super) unsafe fn hold_keys(&self) {
         self.release_keys();
+        let settings = self.store.get();
+        let editor = self.ui.global::<ShortcutEditor>();
+        editor.set_defaults(settings.default_mods.into());
+        editor.set_linked_count(settings.hotkeys.iter().filter(|h| h.linked).count() as i32);
         let mut held = 0;
-        for (i, hotkey) in self.store.get().hotkeys.iter().enumerate() {
+        for (i, hotkey) in settings.hotkeys.iter().enumerate() {
             let mods = u32::from(hotkey.combo.mods) | MOD_NOREPEAT;
             if RegisterHotKey(self.hwnd, BASE + i as i32, mods, hotkey.combo.key) != 0 {
                 held |= 1 << i;
             }
         }
         self.keys.held.set(held);
-        self.ui.set_hotkeys(views(&self.store.get().hotkeys, held));
+        self.ui.set_hotkeys(views(&settings.hotkeys, held));
     }
 
     pub(super) unsafe fn hotkey(&self, id: usize) {
+        if self.capturing() {
+            return;
+        }
         if self.panel.borrow().help().is_some() {
             return self.open();
         }
@@ -204,29 +262,66 @@ impl App {
     }
 
     pub(super) unsafe fn apply_settings(&self) {
+        self.cancel_edit();
+        self.keys.undo.borrow_mut().clear();
+        self.ui.global::<ShortcutEditor>().set_can_undo(false);
         self.hold_keys();
         self.restyle();
     }
 
     pub(super) unsafe fn use_settings(&self, settings: Settings, note: &str) {
-        self.stop_capture();
+        self.cancel_edit();
         let result = self.store.change(settings);
-        self.apply_settings();
+        self.hold_keys();
+        self.restyle();
         match result {
             Ok(store::Change::Saved) => self.note(note, false),
             Ok(store::Change::Recovered) => {
+                self.keys.undo.borrow_mut().clear();
+                self.ui.global::<ShortcutEditor>().set_can_undo(false);
                 self.warn("Your saved settings are back. This change wasn’t kept.")
             }
             Err(why) => self.warn(&why),
         }
     }
 
-    unsafe fn use_hotkeys(&self, hotkeys: Hotkeys, note: &str) {
-        let settings = Settings {
-            hotkeys,
-            ..self.store.get()
-        };
+    unsafe fn edit(&self, settings: Settings, note: &str) {
+        let previous = self.store.get();
+        if settings == previous {
+            return self.cancel_edit();
+        }
+        {
+            let mut history = self.keys.undo.borrow_mut();
+            if history.len() == 32 {
+                history.remove(0);
+            }
+            history.push((
+                previous.hotkeys,
+                previous.default_mods,
+                self.ui.get_hotkey(),
+            ));
+        }
+        self.ui.global::<ShortcutEditor>().set_can_undo(true);
         self.use_settings(settings, note);
+    }
+
+    unsafe fn undo(&self) {
+        self.cancel_edit();
+        let previous = self.keys.undo.borrow_mut().pop();
+        if let Some((hotkeys, default_mods, index)) = previous {
+            self.ui.set_hotkey(index);
+            self.ui
+                .global::<ShortcutEditor>()
+                .set_can_undo(!self.keys.undo.borrow().is_empty());
+            self.use_settings(
+                Settings {
+                    hotkeys,
+                    default_mods,
+                    ..self.store.get()
+                },
+                "Last edit undone.",
+            );
+        }
     }
 
     // The note is on the Hotkeys tab, so say it in a box anywhere else.
@@ -238,23 +333,73 @@ impl App {
     }
 
     unsafe fn change_amount(&self, amount: i32) {
-        self.stop_capture();
-        let mut hotkeys = self.store.get().hotkeys;
-        let hotkey = &mut hotkeys[self.selected()];
+        self.cancel_edit();
+        let mut settings = self.store.get();
+        let hotkey = &mut settings.hotkeys[self.selected()];
         let Some(amount) = u8::try_from(amount).ok().filter(|&v| hotkey.allows(v)) else {
             return;
         };
         if hotkey.amount != amount {
             hotkey.amount = amount;
-            self.use_hotkeys(hotkeys, "");
+            self.edit(settings, "");
         }
     }
 
-    unsafe fn change_keys(&self, combo: Combo) {
-        let mut hotkeys = self.store.get().hotkeys;
-        match shortcuts::assign(&mut hotkeys, self.selected(), combo) {
-            Ok(()) => self.use_hotkeys(hotkeys, ""),
+    unsafe fn change_keys(&self, combo: Combo, linked: bool) {
+        let mut settings = self.store.get();
+        let index = self.selected();
+        if let Some(other) = settings
+            .hotkeys
+            .iter()
+            .position(|h| h.combo == combo)
+            .filter(|&i| i != index)
+        {
+            self.cancel_edit();
+            self.keys.conflict.set(Some(other));
+            let key = settings.hotkeys[other];
+            let label = if key.kind == Kind::Set {
+                format!("{}%", key.amount)
+            } else {
+                key.describe()
+            };
+            self.ui.global::<ShortcutEditor>().set_conflict(
+                format!(
+                    "{} already controls {label}. Swap shortcuts?",
+                    combo.label(&key_label(combo))
+                )
+                .into(),
+            );
+            return;
+        }
+        match shortcuts::assign(&mut settings.hotkeys, index, combo, linked) {
+            Ok(()) => self.edit(settings, ""),
             Err(why) => self.note(&why, true),
+        }
+    }
+
+    unsafe fn assign_combo(&self, combo: Combo) {
+        let linked =
+            combo.mods == self.store.get().default_mods && !shortcuts::standalone(combo.key);
+        self.change_keys(combo, linked);
+    }
+
+    unsafe fn picked(&self, apply: bool) {
+        let editor = self.ui.global::<ShortcutEditor>();
+        if !editor.get_picker() {
+            return;
+        }
+        let Some(&key) = shortcuts::picker_keys().get(editor.get_key_index() as usize) else {
+            return;
+        };
+        let combo = Combo {
+            mods: editor.get_key_mods() as u8,
+            key,
+        };
+        if apply {
+            self.assign_combo(combo);
+        } else {
+            editor.set_chosen(combo.label(&key_label(combo)).into());
+            self.note("Media buttons and F13–F24 can work on their own.", false);
         }
     }
 
@@ -262,6 +407,7 @@ impl App {
         if self.capturing() {
             return self.stop_capture();
         }
+        self.cancel_edit();
         // Our own hotkeys would not reach the window as key presses.
         self.release_keys();
         let hook = SetWindowsHookExW(WH_KEYBOARD, Some(caught), null_mut(), GetCurrentThreadId());
@@ -272,11 +418,23 @@ impl App {
         self.keys.hook.set(Some(hook));
         self.ui.set_capturing(true);
         self.note("Esc cancels", false);
-        SetTimer(self.hwnd, CAPTURE, 200, None);
+        if SetTimer(self.hwnd, CAPTURE, 200, None) == 0 {
+            self.stop_capture();
+            self.note("Windows wouldn’t let LGKeys listen for keys.", true);
+        }
     }
 
     fn capturing(&self) -> bool {
         self.keys.hook.get().is_some()
+    }
+
+    pub(super) unsafe fn cancel_edit(&self) {
+        self.stop_capture();
+        let editor = self.ui.global::<ShortcutEditor>();
+        self.keys.conflict.set(None);
+        editor.set_conflict("".into());
+        editor.set_picker(false);
+        self.note("", false);
     }
 
     pub(super) unsafe fn stop_capture(&self) {
@@ -316,11 +474,11 @@ impl App {
             return self.note(why, true);
         }
         self.stop_capture();
-        self.change_keys(combo);
+        self.assign_combo(combo);
     }
 
     pub(super) unsafe fn dialog(&self, which: usize) {
-        self.stop_capture();
+        self.cancel_edit();
         let owner = self.panel_window().unwrap_or(null_mut());
         match which {
             EXPORT => {
@@ -337,19 +495,39 @@ impl App {
                     return;
                 };
                 match store::read_file(&path, &self.store.get()) {
-                    Ok(settings) => self.use_settings(settings, "Settings imported"),
+                    Ok(settings) => {
+                        let confirm = MessageBoxW(
+                            owner,
+                            wide(&import_prompt(&settings)).as_ptr(),
+                            w!("Import settings"),
+                            MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2,
+                        );
+                        if confirm != IDOK {
+                            return;
+                        }
+                        self.keys.undo.borrow_mut().clear();
+                        self.ui.global::<ShortcutEditor>().set_can_undo(false);
+                        self.use_settings(settings, "Settings imported");
+                    }
                     Err(why) => self.note(&why, true),
                 }
             }
             RESET => {
                 let answer = MessageBoxW(
                     owner,
-                    w!("Reset all hotkeys?"),
+                    w!("Restore all 13 shortcuts and brightness values to their defaults?"),
                     w!("LGKeys"),
-                    MB_OKCANCEL | MB_ICONQUESTION,
+                    MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2,
                 );
                 if answer == IDOK {
-                    self.use_hotkeys(shortcuts::defaults(), "Hotkeys reset");
+                    self.edit(
+                        Settings {
+                            hotkeys: shortcuts::defaults(),
+                            default_mods: shortcuts::DEFAULT_MODS,
+                            ..self.store.get()
+                        },
+                        "Shortcuts reset.",
+                    );
                 }
             }
             _ => {}
@@ -360,8 +538,7 @@ impl App {
         let ui = &self.ui;
         unsafe {
             ui.on_select_hotkey(|index| {
-                self.stop_capture();
-                self.note("", false);
+                self.cancel_edit();
                 self.ui.set_hotkey(index);
             });
             ui.on_change_amount(|amount| self.change_amount(amount));
@@ -371,8 +548,8 @@ impl App {
             });
             ui.on_capture(|| self.capture());
             ui.on_reset_keys(|| {
-                self.stop_capture();
-                self.change_keys(shortcuts::defaults()[self.selected()].combo);
+                self.cancel_edit();
+                self.assign_combo(self.store.get().reset_combo(self.selected()));
             });
             let ask = |which: usize| {
                 move || {
@@ -382,6 +559,70 @@ impl App {
             ui.on_export_file(ask(EXPORT));
             ui.on_import_file(ask(IMPORT));
             ui.on_reset_hotkeys(ask(RESET));
+            let editor = ui.global::<ShortcutEditor>();
+            editor.on_set_defaults(|mods| {
+                self.cancel_edit();
+                match self.store.get().with_modifiers(mods as u8) {
+                    Ok(next) => self.edit(next, "Linked shortcuts updated."),
+                    Err(why) => self.note(&why, true),
+                }
+            });
+            editor.on_choose_input(|| {
+                let open = self.ui.global::<ShortcutEditor>().get_picker();
+                self.cancel_edit();
+                if !open {
+                    let settings = self.store.get();
+                    prepare_picker(
+                        &self.ui,
+                        settings.hotkeys[self.selected()].combo,
+                        settings.default_mods,
+                    );
+                    self.picked(false);
+                }
+            });
+            editor.on_pick_key(|i| {
+                let editor = self.ui.global::<ShortcutEditor>();
+                if let Some(&key) = shortcuts::picker_keys().get(i as usize) {
+                    editor.set_key_index(i);
+                    editor.set_key_mods(if shortcuts::standalone(key) {
+                        0
+                    } else {
+                        editor.get_defaults()
+                    });
+                    self.picked(false);
+                }
+            });
+            editor.on_pick_mods(|mods| {
+                self.ui.global::<ShortcutEditor>().set_key_mods(mods);
+                self.picked(false);
+            });
+            editor.on_apply(|| self.picked(true));
+            editor.on_cancel(|| self.cancel_edit());
+            editor.on_swap(|| {
+                if let Some(other) = self.keys.conflict.take() {
+                    let mut next = self.store.get();
+                    shortcuts::swap(&mut next.hotkeys, self.selected(), other);
+                    self.edit(next, "Shortcuts swapped.");
+                }
+            });
+            editor.on_link(|| {
+                let settings = self.store.get();
+                let key = settings.hotkeys[self.selected()].combo.key;
+                self.change_keys(
+                    Combo {
+                        key,
+                        mods: settings.default_mods,
+                    },
+                    true,
+                );
+            });
+            editor.on_undo(|| self.undo());
+            editor.on_test(|| {
+                let index = self.selected();
+                if self.keys.held.get() & (1 << index) != 0 && !self.offline() {
+                    self.hotkey(BASE as usize + index);
+                }
+            });
         }
     }
 }

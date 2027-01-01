@@ -8,12 +8,13 @@ export global Look {
     out property <color> line: light ? #d9dbdd : #2d3033;
     out property <color> control: #7b8085;
     out property <color> soft: light ? #ebeced : #1d1f21;
+    out property <color> accent: light ? #005f9c : #85cfff;
     out property <color> bad: light ? #a83410 : #ffa283;
 }
 
 export component Label inherits Text {
     color: Look.ink;
-    font-size: 16px;
+    font-size: 14px;
     vertical-alignment: center;
 }
 
@@ -74,7 +75,7 @@ export component Action inherits Press {
     in property <string> text;
     in property <bool> outlined;
     in property <bool> open;
-    in property <length> font-size: 15px;
+    in property <length> font-size: 14px;
     width: 112px;
     height: 32px;
     accessible-role: button;
@@ -84,13 +85,6 @@ export component Action inherits Press {
         root.clicked();
     }
 
-    Rectangle {
-        border-radius: 3px;
-        border-width: root.outlined ? 1px : 0px;
-        border-color: root.open ? Look.ink : Look.control;
-        background: root.open ? Look.ink : root.hover && root.enabled ? Look.line : Look.soft;
-    }
-
     Label {
         width: 100%;
         height: 100%;
@@ -98,7 +92,7 @@ export component Action inherits Press {
         font-size: root.font-size;
         font-weight: 600;
         horizontal-alignment: center;
-        color: root.open ? Look.bg : root.enabled ? Look.ink : Look.mute;
+        color: root.enabled ? (root.hover ? Look.ink : Look.accent) : Look.mute;
     }
 }
 
@@ -119,22 +113,22 @@ export component Toggle inherits Press {
     Rectangle {
         width: 40px;
         height: 20px;
-        border-radius: 3px;
+        border-radius: 10px;
         border-width: 1px;
-        border-color: root.on ? Look.ink : Look.control;
-        background: root.on ? Look.ink : transparent;
+        border-color: root.on ? Look.accent : Look.control;
+        background: root.on ? Look.accent : transparent;
 
         Rectangle {
             x: root.on ? 23px : 3px;
             width: 14px;
             height: 14px;
-            border-radius: 2px;
+            border-radius: 7px;
             background: root.on ? Look.bg : Look.control;
         }
     }
 }
 
-// One of a few short choices, side by side on a shared background.
+// One of a few short choices, side by side on a single row.
 export component Choice inherits Press {
     in property <string> text;
     in property <bool> on;
@@ -149,8 +143,9 @@ export component Choice inherits Press {
     }
 
     Rectangle {
-        border-radius: 3px;
-        background: root.on ? Look.ink : root.hover ? Look.line : transparent;
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.on ? Look.ink : transparent;
     }
 
     Label {
@@ -160,7 +155,7 @@ export component Choice inherits Press {
         font-size: 14px;
         font-weight: root.on ? 600 : 400;
         horizontal-alignment: center;
-        color: root.on ? Look.bg : Look.ink;
+        color: root.hover ? Look.accent : root.on ? Look.ink : Look.mute;
     }
 }
 
@@ -194,9 +189,9 @@ export component Tab inherits Press {
 
 export component Heading inherits Label {
     height: 33px;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
-    color: Look.mute;
+    color: Look.ink;
 }
 
 export component Row inherits Rectangle {
@@ -204,6 +199,8 @@ export component Row inherits Rectangle {
     in property <string> hint;
     in property <string> value;
     height: 46px;
+
+    Rectangle { y: parent.height - 1px; height: 1px; background: Look.line; }
 
     HorizontalLayout {
         spacing: 14px;
@@ -218,7 +215,7 @@ export component Row inherits Rectangle {
 
             if root.hint != "": Label {
                 text: root.hint;
-                font-size: 14px;
+                font-size: 12px;
                 color: Look.mute;
             }
         }
@@ -253,12 +250,13 @@ export component Link inherits Press {
         height: 100%;
         text: root.text;
         font-weight: 600;
+        color: Look.accent;
     }
 
     Rectangle {
         y: parent.height - 7px;
-        height: root.hover ? 2px : 1px;
-        background: Look.ink;
+        height: root.hover ? 1px : 0px;
+        background: Look.accent;
     }
 }
 
@@ -296,15 +294,14 @@ export component Dropdown inherits Press {
     }
 
     Rectangle {
-        border-radius: 3px;
-        border-width: 1px;
-        border-color: Look.control;
-        background: root.hover ? Look.line : Look.soft;
+        y: parent.height - 1px;
+        height: 1px;
+        background: root.hover ? Look.accent : Look.control;
     }
 
     Label {
-        x: 12px;
-        width: parent.width - 44px;
+        x: 2px;
+        width: parent.width - 28px;
         height: 100%;
         text: root.shown;
         font-size: 15px;
