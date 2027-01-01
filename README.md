@@ -48,7 +48,7 @@ LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the 
 
 Choose **Add TV** on first launch or in **Settings → TV connection**. Choose **Pair** next to your TV and accept LGKeys with the TV remote. If your TV isn't listed, enter its IP address and choose **Find**. Use **Switch TV** to choose a saved TV or select it again to reconnect.
 
-LGKeys automatically uses existing LGTV Companion pairings. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV in both places shows once, with LGKeys' own pairing. **Paired with** in Settings shows which pairing is in use. A TV marked **Via Companion** in search doesn't need a second pairing.
+LGKeys automatically uses existing LGTV Companion pairings. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV in both places shows once. LGKeys prefers its own pairing. If that pairing is lost, select the same TV again to use its existing Companion pairing. **Paired with** in Settings shows which pairing is in use. A TV marked **Via Companion** in search doesn't need a second pairing.
 
 - **Where pairings are kept:** `%LOCALAPPDATA%\LGKeys\TVs.json`. Windows encrypts the keys for your account, so another account or PC has to pair again. They are never part of the settings file.
 - **If the address changes:** LGKeys looks for the TV by its hardware address (MAC) on every connected network, and remembers where it found it. It sends the pairing key only to an address with that hardware. The TV has to be on the same local network as the PC.

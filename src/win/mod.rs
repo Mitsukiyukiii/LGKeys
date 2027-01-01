@@ -48,9 +48,8 @@ const COMMIT: usize = 1;
 const FRONT: usize = 2;
 const WATCH: usize = 3;
 // These match ui/panel.slint.
-const WIDTH: i32 = 880;
-const HEIGHT: i32 = 358;
-const SETTINGS_HEIGHT: i32 = 650;
+const COMPACT: (i32, i32) = (728, 284);
+const EXPANDED: (i32, i32) = (880, 650);
 
 struct App {
     hwnd: HWND,
@@ -65,7 +64,7 @@ struct App {
     events: mpsc::Receiver<Event>,
     // Where the window was, and how far Settings pushed it up.
     position: Cell<Option<PhysicalPosition>>,
-    lifted: Cell<i32>,
+    offset: Cell<(i32, i32)>,
     tvs: tvs::Tvs,
     options: RefCell<Vec<tvs::Tv>>,
     adder: add::Adder<lan::Windows, direct::Unpaired>,
@@ -294,35 +293,44 @@ impl App {
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
         let px = |v: i32| v * dpi as i32 / 96;
         let area = work_area(monitor);
-        let height = if self.ui.get_section() > 0 {
-            SETTINGS_HEIGHT
+        let (width, height) = if self.ui.get_section() > 0 {
+            EXPANDED
         } else {
-            HEIGHT
+            COMPACT
         };
         PhysicalPosition::new(
-            (area.right - px(WIDTH + 12)).max(area.left),
+            (area.right - px(width + 12)).max(area.left),
             (area.bottom - px(height + 12)).max(area.top),
         )
     }
 
-    // Keep Settings on the screen, then put the window back afterwards.
+    // Expand from the tray corner. Keep both views inside the work area,
+    // including when the user drags the expanded window before closing it.
     unsafe fn resized(&self, settings: bool) {
         let window = self.ui.window();
         let position = window.position();
-        let y = if settings {
-            let Some(hwnd) = self.panel_window() else {
-                return;
-            };
-            let area = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
-            let height = (SETTINGS_HEIGHT as f32 * window.scale_factor()).ceil() as i32;
-            position.y.min(area.bottom - height).max(area.top)
-        } else {
-            position.y + self.lifted.get()
+        let Some(hwnd) = self.panel_window() else {
+            return;
         };
-        self.lifted
-            .set(if settings { (position.y - y).max(0) } else { 0 });
-        if y != position.y {
-            window.set_position(PhysicalPosition::new(position.x, y));
+        let area = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+        let px = |n: i32| (n as f32 * window.scale_factor()).ceil() as i32;
+        let ((width, height), (dx, dy)) = if settings {
+            (
+                EXPANDED,
+                (px(COMPACT.0 - EXPANDED.0), px(COMPACT.1 - EXPANDED.1)),
+            )
+        } else {
+            (COMPACT, self.offset.take())
+        };
+        let x = (position.x + dx).min(area.right - px(width)).max(area.left);
+        let y = (position.y + dy)
+            .min(area.bottom - px(height))
+            .max(area.top);
+        if settings {
+            self.offset.set((position.x - x, position.y - y));
+        }
+        if x != position.x || y != position.y {
+            window.set_position(PhysicalPosition::new(x, y));
         }
     }
 
@@ -429,7 +437,10 @@ impl App {
                             };
                             if updated {
                                 // The worker may have found the TV at a new address.
-                                if self.tvs.stamp() != self.stamp.get() {
+                                if self.tvs.stamp() != self.stamp.get()
+                                    || self.panel.borrow().status
+                                        == Status::Failed(Failure::PairAgain)
+                                {
                                     self.show_tvs();
                                 }
                                 self.sync();
@@ -613,7 +624,7 @@ pub fn run() -> Result<(), String> {
             tx,
             events,
             position: Cell::new(None),
-            lifted: Cell::new(0),
+            offset: Cell::new((0, 0)),
             tvs,
             options: RefCell::default(),
             adder,

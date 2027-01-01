@@ -65,6 +65,11 @@ impl App {
             (Status::Failed(Failure::PairAgain), _) if repair => "Pairing lost",
             (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start",
             (Status::Failed(Failure::NoCompanion), _) => "This TV needs LGTV Companion",
+            (Status::Failed(Failure::PairAgain), Some(tv))
+                if !tv.own && self.tvs.load().is_ok_and(|(id, _)| id == tv.id) =>
+            {
+                "Select this TV again to reconnect"
+            }
             (Status::Failed(Failure::PairAgain | Failure::NotPaired), Some(tv)) if !tv.own => {
                 "Check this TV in LGTV Companion"
             }

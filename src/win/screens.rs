@@ -131,6 +131,7 @@ fn draw_all() {
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
+        ("maximum", false, Status::Ready, 0, 0),
         ("first-tv", false, Status::Failed(Failure::NotPaired), 0, 0),
         (
             "repair-own",
@@ -181,7 +182,12 @@ fn draw_all() {
             ui.set_name("LG TV".into());
         } else {
             ui.set_name("LG G5".into());
-            p.finish(first.revision, Ok(40));
+            let level = if matches!(name, "maximum" | "not-responding") {
+                100
+            } else {
+                40
+            };
+            p.finish(first.revision, Ok(level));
         }
         p.status = state;
         ui.set_setup(p.help().is_some());
@@ -237,10 +243,10 @@ fn draw_all() {
         ui.set_tab(tab);
         ui.global::<Look>().set_light(light);
         ui.set_logo(mark((22. * scale) as u32, light));
-        let logical = if section > 0 { SETTINGS_HEIGHT } else { HEIGHT };
+        let (width, height) = if section > 0 { EXPANDED } else { COMPACT };
         let size = PhysicalSize::new(
-            (WIDTH as f32 * scale) as u32,
-            (logical as f32 * scale) as u32,
+            (width as f32 * scale) as u32,
+            (height as f32 * scale) as u32,
         );
         window.set_size(size);
         window.request_redraw();
@@ -262,7 +268,7 @@ fn draw_all() {
             let started = Rc::new(Cell::new(false));
             let result = started.clone();
             ui.on_search_tvs(move || result.set(true));
-            click(&window, 250., 165.);
+            click(&window, 210., 127.);
             assert!(started.get());
             assert_eq!((ui.get_section(), ui.get_tab()), (1, 1));
         } else if name == "settings-tv" {

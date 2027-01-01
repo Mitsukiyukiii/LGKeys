@@ -16,7 +16,7 @@ Nothing here has been submitted. The name LGKeys is reserved in Partner Center.
 
 ## Description
 
-Change the OLED pixel brightness of a compatible LG TV from your Windows PC. Use the slider, five presets or keyboard shortcuts, and see the level your TV reports after each change.
+Change the OLED pixel brightness of a compatible LG TV from your Windows PC. Use the slider, 11 customizable presets or keyboard shortcuts, and see the level your TV reports after each change.
 
 - Hold Ctrl + Alt and tap a number key to set brightness in steps of 10
 - Keep it in the system tray while you work or play

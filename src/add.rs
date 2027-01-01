@@ -329,6 +329,10 @@ impl<L: Lan, D: Dial> Shared<L, D> {
             PairError::Failed => Stopped::NoAnswer,
         })?;
         self.finish(number, || {
+            // The saved TVs can change while the prompt is on screen.
+            if !self.tvs.can_pair(&macs, repair) {
+                return Adding::Stopped(Stopped::CheckSaved);
+            }
             match self.tvs.save(name, Pairing { ip, key, macs }) {
                 Ok(id) => {
                     self.tvs.select(&id);

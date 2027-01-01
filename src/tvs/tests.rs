@@ -216,6 +216,30 @@ fn a_tv_in_both_places_shows_once_with_its_own_pairing() {
 }
 
 #[test]
+fn a_lost_pairing_can_use_the_same_tv_without_another_prompt() {
+    let (fake, tvs, _folder) = start(&[], None);
+    let id = tvs.save("Den", own("ours", &[A])).unwrap();
+    tvs.select(&id);
+    tvs.switch();
+    let den = tv("Den", &[A, B]);
+    fake.set(&[tv("Hall", &[C]), den.clone()]);
+    assert_eq!(key(&tvs).as_deref(), Ok("ours"));
+    tvs.refuse("ours");
+    assert_eq!(tvs.active(), Some(den.clone()));
+    assert_eq!(key(&tvs).as_deref(), Ok("theirs"));
+    assert!(!tvs.can_pair(&[A], Some(&id)));
+    assert_eq!(tvs.list().unwrap().len(), 2);
+    fake.set(&[den.clone(), tv("Ambiguous", &[A])]);
+    assert_eq!(loaded(&tvs), Err(Failure::PairAgain));
+    fake.set(&[den]);
+    tvs.refuse("theirs");
+    assert_eq!(loaded(&tvs), Err(Failure::PairAgain));
+    assert!(!tvs.can_pair(&[A], Some(&id)));
+    fake.set(&[]);
+    assert!(tvs.can_pair(&[A], Some(&id)));
+}
+
+#[test]
 fn one_unreadable_source_does_not_hide_the_other() {
     let (fake, tvs, folder) = start(&[tv("Den", &[A])], None);
     std::fs::create_dir(folder.0.join("LGKeys")).unwrap();

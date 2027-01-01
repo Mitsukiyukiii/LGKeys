@@ -19,6 +19,7 @@ struct Phone {
     replies: Arc<Mutex<VecDeque<String>>>,
     dialed: Arc<Mutex<Vec<Ipv4Addr>>>,
     asked: Arc<AtomicUsize>,
+    on_accept: Option<Arc<dyn Fn() + Send + Sync>>,
     off: bool,
 }
 
@@ -52,6 +53,11 @@ impl Wire for Call {
     }
     fn receive(&mut self, _: Instant) -> Result<String, Failure> {
         if let Some(reply) = self.phone.replies.lock().unwrap().pop_front() {
+            if reply.contains("registered") {
+                if let Some(on_accept) = &self.phone.on_accept {
+                    on_accept();
+                }
+            }
             return Ok(reply);
         }
         let _ = self.stopped.recv_timeout(Duration::from_secs(20));
@@ -345,6 +351,20 @@ fn companion_tvs_are_protected_even_after_search_or_refusal() {
     assert_eq!(room.next(), Adding::Connecting);
     assert_eq!(room.next(), Adding::Stopped(Stopped::CheckSaved));
     assert!(room.phone.dialed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_pairing_added_elsewhere_during_the_prompt_is_preserved() {
+    let mut room = Room::new(&[prompt(), accepted("new-key")], false);
+    let other = room.other.clone();
+    Arc::get_mut(&mut room.adder.0).unwrap().dial.on_accept =
+        Some(Arc::new(move || other.set(&[tv("Hall", &[MAC])])));
+    room.adder.pair(&found());
+    assert_eq!(room.next(), Adding::Connecting);
+    assert_eq!(room.next(), Adding::Accept);
+    assert_eq!(room.next(), Adding::Stopped(Stopped::CheckSaved));
+    assert!(!room.folder.file().exists());
+    assert!(!room.tvs.active().unwrap().own);
 }
 
 #[test]

@@ -12,6 +12,7 @@ export { Look, HotkeyView, TvOption, AddStep, FoundTv }
 component Shade inherits Press {
     in property <HotkeyView> hotkey;
     in property <bool> current;
+    in property <bool> compact;
     property <int> level: root.hotkey.amount;
     property <bool> free: root.hotkey.free;
     property <int> gray: round(12 + root.level * 2.38);
@@ -40,31 +41,31 @@ component Shade inherits Press {
     }
 
     Label {
-        x: 9px;
-        y: 7px;
+        x: root.compact ? 7px : 9px;
+        y: root.compact ? 5px : 7px;
         text: root.level;
-        font-size: 23px;
+        font-size: root.compact ? 20px : 23px;
         font-weight: 600;
         color: root.on-shade;
     }
 
     Label {
-        x: 9px;
-        y: parent.height - 41px;
-        width: parent.width - 11px;
+        x: root.compact ? 7px : 9px;
+        y: parent.height - (root.compact ? 32px : 41px);
+        width: parent.width - (root.compact ? 10px : 11px);
         overflow: elide;
         text: root.free ? root.hotkey.top : "Hotkey";
-        font-size: 13px;
+        font-size: root.compact ? 12px : 13px;
         color: root.on-shade;
     }
 
     Label {
-        x: 9px;
-        y: parent.height - 25px;
-        width: parent.width - 11px;
+        x: root.compact ? 7px : 9px;
+        y: parent.height - (root.compact ? 18px : 25px);
+        width: parent.width - (root.compact ? 10px : 11px);
         overflow: elide;
         text: root.free ? root.hotkey.bottom : "in use";
-        font-size: 13px;
+        font-size: root.compact ? 12px : 13px;
         color: root.on-shade;
     }
 }
@@ -292,11 +293,15 @@ export component PanelWindow inherits Window {
     callback close-panel();
     callback exit();
 
+    property <bool> compact: root.section == 0;
+    property <length> side: root.compact ? 22px : 28px;
+    property <length> status-y: root.compact ? 111px : 149px;
+
     title: "LGKeys";
     no-frame: true;
     icon: root.app-icon;
-    width: 880px;
-    height: root.section > 0 ? 650px : 358px;
+    width: root.compact ? 728px : 880px;
+    height: root.compact ? 284px : 650px;
     background: Look.bg;
     default-font-family: "Archivo";
     default-font-size: 16px;
@@ -333,7 +338,7 @@ export component PanelWindow inherits Window {
             height: 44px;
 
             Image {
-                x: 28px;
+                x: root.side;
                 y: 11px;
                 width: 22px;
                 height: 22px;
@@ -341,7 +346,7 @@ export component PanelWindow inherits Window {
             }
 
             title := Label {
-                x: 59px;
+                x: root.side + 31px;
                 height: 100%;
                 text: root.name;
                 font-size: 15px;
@@ -385,23 +390,23 @@ export component PanelWindow inherits Window {
         }
 
         number := Text {
-            x: 28px;
-            y: 48px;
-            width: max(150px, self.preferred-width);
-            height: 142px;
+            x: root.side;
+            y: root.compact ? 40px : 48px;
+            width: max(root.compact ? 111px : 150px, self.preferred-width);
+            height: root.compact ? 108px : 142px;
             text: root.known ? "" + root.level : "~~";
             font-family: "Archivo SemiCondensed";
-            font-size: 144px;
+            font-size: root.compact ? 105px : 144px;
             font-weight: 600;
-            letter-spacing: -5px;
+            letter-spacing: root.compact ? -3px : -5px;
             vertical-alignment: center;
             color: root.failed || !root.known ? Look.mute : Look.ink;
         }
 
         // One line beside the number: the heading, a problem, or Reconnect.
         say := Label {
-            x: number.x + number.width + 22px;
-            y: 149px;
+            x: number.x + number.width + (root.compact ? 17px : 22px);
+            y: root.status-y;
             height: 32px;
             text: root.offline || root.first-tv ? "" : root.failed ? root.status : "Brightness";
             font-size: 20px;
@@ -414,7 +419,7 @@ export component PanelWindow inherits Window {
 
         if root.first-tv && (root.section != 1 || root.tab != 1): Action {
             x: say.x;
-            y: 149px;
+            y: root.status-y;
             text: "Add TV";
             outlined: true;
             clicked => {
@@ -428,7 +433,7 @@ export component PanelWindow inherits Window {
 
         if root.failed && !root.setup: Action {
             x: say.x + say.width + 14px;
-            y: 149px;
+            y: root.status-y;
             width: 72px;
             text: "Retry";
             outlined: true;
@@ -439,7 +444,7 @@ export component PanelWindow inherits Window {
 
         if root.offline: Action {
             x: say.x;
-            y: 149px;
+            y: root.status-y;
             text: "Reconnect";
             outlined: true;
             clicked => {
@@ -448,9 +453,9 @@ export component PanelWindow inherits Window {
         }
 
         dimmer := Dimmer {
-            x: 28px;
-            y: 194px;
-            width: 824px;
+            x: root.side;
+            y: root.compact ? 152px : 194px;
+            width: parent.width - 2 * root.side;
             height: 44px;
             level: root.level;
             known: root.known;
@@ -466,12 +471,13 @@ export component PanelWindow inherits Window {
         }
 
         for i in 11: Shade {
-            property <length> column: (824px - 60px) / 11;
-            x: 28px + i * (self.column + 6px);
-            y: 244px;
+            property <length> column: (parent.width - 2 * root.side - 60px) / 11;
+            x: root.side + i * (self.column + 6px);
+            y: root.compact ? 200px : 244px;
             width: self.column;
-            height: 86px;
+            height: root.compact ? 64px : 86px;
             hotkey: root.hotkeys[i];
+            compact: root.compact;
             current: root.known && root.level == self.hotkey.amount;
             enabled: !root.offline && !root.setup;
             opacity: self.enabled ? 1 : 0.4;
@@ -482,8 +488,8 @@ export component PanelWindow inherits Window {
 
         // Tab order: brightness first, then Settings and Advanced.
         Action {
-            x: parent.width - 36px - 2 * self.width;
-            y: 149px;
+            x: parent.width - root.side - 8px - 2 * self.width;
+            y: root.status-y;
             text: "Settings";
             outlined: true;
             open: root.section == 1;
@@ -498,8 +504,8 @@ export component PanelWindow inherits Window {
         }
 
         Action {
-            x: parent.width - 28px - self.width;
-            y: 149px;
+            x: parent.width - root.side - self.width;
+            y: root.status-y;
             text: "Advanced";
             outlined: true;
             open: root.section == 2;

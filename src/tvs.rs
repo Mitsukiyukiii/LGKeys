@@ -188,14 +188,35 @@ impl Tvs {
             Err(e) => (Vec::new(), Some(e)),
         };
         match self.0.other.list() {
-            Ok(others) => {
-                for mut tv in others {
-                    if list.iter().any(|own| own.own && share(&own.macs, &tv.macs)) {
-                        continue;
-                    }
+            Ok(mut others) => {
+                for tv in &mut others {
                     tv.ip = self.0.store.address(&tv.id).or(tv.ip);
-                    list.push(tv);
                 }
+                let (known, more): (Vec<_>, Vec<_>) = others
+                    .into_iter()
+                    .partition(|tv| list.iter().any(|own| share(&own.macs, &tv.macs)));
+                // Keep the TV in its original slot. Use an existing alternative
+                // only for a lost pairing and an unambiguous match both ways.
+                let mut replacements = Vec::new();
+                for (index, own) in list.iter().enumerate() {
+                    let mut matches = known.iter().filter(|tv| share(&own.macs, &tv.macs));
+                    let Some(tv) = matches.next() else { continue };
+                    if matches.next().is_none()
+                        && tv.problem.is_none()
+                        && list
+                            .iter()
+                            .filter(|other| share(&other.macs, &tv.macs))
+                            .count()
+                            == 1
+                        && self.own_pairing_lost(&own.id)
+                    {
+                        replacements.push((index, tv.clone()));
+                    }
+                }
+                for (index, tv) in replacements {
+                    list[index] = tv;
+                }
+                list.extend(more);
             }
             Err(e) => problem = problem.or(Some(e)),
         }
@@ -272,7 +293,11 @@ impl Tvs {
         if Some(tv.id.as_str()) != repair || matches.next().is_some() {
             return false;
         }
-        match self.0.store.load(&tv.id) {
+        self.own_pairing_lost(&tv.id)
+    }
+
+    fn own_pairing_lost(&self, id: &str) -> bool {
+        match self.0.store.load(id) {
             Err(Failure::PairAgain) => true,
             Ok(Route::Direct(pairing)) => self.0.store.refused(&pairing.key),
             _ => false,
