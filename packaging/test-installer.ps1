@@ -16,6 +16,8 @@ $p = Start-Process "$portable\LGKeys.exe" -PassThru
 Wait-Panel $true
 Stop-Process -Id $p.Id
 Wait-Panel $false
+# It saved its settings, which would hide whether Setup writes any.
+Remove-Item $settings -Recurse -ErrorAction SilentlyContinue
 
 Install-Quietly @('/TASKS=startup')
 Assert (Test-Path $shortcut) 'The Start menu shortcut is missing'
