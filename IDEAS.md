@@ -40,11 +40,12 @@ Today LGKeys only controls OLED brightness and shows the TV model.
 - [ ] Profiles that switch by app or time of day
 - [ ] On-screen remote and app launcher
 - [ ] Live updates when a setting is changed with the TV remote
+- [ ] Optional local MCP server, so AI assistants can read and set brightness. It would be off by default.
 
 ## Calibration, much later
 
 - [ ] Guided calibration by eye with test patterns
-- [ ] Calibration with a USB colorimeter. This would be a large project, and writing bad calibration data could damage a TV. An ordinary webcam is probably not accurate enough.
+- [ ] Automatic color calibration with a calibrated USB colorimeter. This would be a large project, and writing bad calibration data could damage a TV. An ordinary webcam is probably not accurate enough.
 
 ## Risky and undecided
 
