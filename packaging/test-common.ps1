@@ -5,6 +5,9 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient,
 Add-Type -Namespace Smoke -Name Edit -MemberDefinition @"
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, string text);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 "@
@@ -150,6 +153,24 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
     $pages
 }
 
+# Answers with the keyboard alone. The button must be the default one and have the focus.
+function Press-Enter($Box, [string] $Answer, [int] $Id) {
+    $window = [IntPtr]$Box.Current.NativeWindowHandle
+    $default = [Smoke.Edit]::SendMessageW($window, 0x400, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64() -band 0xFFFF
+    Assert ($default -eq $Id) "$Answer is not the default button"
+    $button = Get-Shown $Box | Where-Object { $_.Current.Name -replace '&' -eq $Answer } | Select-Object -First 1
+    Assert ([bool]$button) "The box has no $Answer button"
+    for ($i = 0; $i -lt 50 -and -not $button.Current.HasKeyboardFocus; $i++) {
+        # Windows lets a program change the front window only after some input.
+        [Smoke.Edit]::keybd_event(0, 0, 0, [UIntPtr]::Zero)
+        [Smoke.Edit]::SetForegroundWindow($window) | Out-Null
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $button.Current.HasKeyboardFocus) { Save-Picture 'no-focus' }
+    Assert $button.Current.HasKeyboardFocus "$Answer does not have the keyboard focus"
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+}
+
 # Uninstalls the way Installed apps does, and answers the question about settings.
 function Use-Uninstaller([string] $Name, [string] $Folder, [bool] $DeleteSettings) {
     Start-Process "$Folder\unins000.exe"
@@ -160,9 +181,7 @@ function Use-Uninstaller([string] $Name, [string] $Folder, [bool] $DeleteSetting
     Save-Picture "$Name-2-settings"
     if ($DeleteSettings) { Answer-Box $box 'Yes' }
     else {
-        # Enter takes the default button, which must keep them.
-        $box.SetFocus()
-        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        Press-Enter $box 'No' 7
     }
     Answer-Box (Wait-Box 'successfully removed') 'OK'
     Wait-Gone $Folder
