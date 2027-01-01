@@ -20,14 +20,8 @@ Click Finish to exit Setup.
 PASS silent install refuses folders it cannot use, last with exit code 1
 PASS upgrade keeps both folders, even one it cannot reach, and never overwrites settings
 PASS moving to another program folder
-FAILED: Box in front: True. No has the focus: False (focus 0, No 1114658, box 1376790)
-at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 26
-at Press-Enter, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 181
-at Use-Uninstaller, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 200
-at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-installer.ps1: line 113
-at <ScriptBlock>, D:\a\_temp\6ddff239-e6bf-428b-9dae-49db6ca8c5f2.ps1: line 7
-at <ScriptBlock>, D:\a\_temp\6ddff239-e6bf-428b-9dae-49db6ca8c5f2.ps1: line 3
-at Step, D:\a\_temp\6ddff239-e6bf-428b-9dae-49db6ca8c5f2.ps1: line 3
-at <ScriptBlock>, D:\a\_temp\6ddff239-e6bf-428b-9dae-49db6ca8c5f2.ps1: line 7
-at <ScriptBlock>, <No file>: line 1
+PASS interactive uninstall keeps settings by default
+PASS interactive uninstall deletes only the settings file and saved TVs
+::notice::Installer test passed: portable, install, upgrade, folders and uninstall.
+exit 0
 

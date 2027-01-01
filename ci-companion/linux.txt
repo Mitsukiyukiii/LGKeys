@@ -1,6 +1,6 @@
 exit 0
     Updating crates.io index
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.53s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.61s
      Running unittests src/main.rs (target/debug/build/LGKeys/62d8af1496c3b39a/out/LGKeys-62d8af1496c3b39a)
 
 running 79 tests
@@ -22,8 +22,8 @@ test companion::tests::a_missing_companion_has_no_tvs_and_an_unreadable_one_is_a
 test add::tests::search_lists_each_tv_once_from_every_adapter ... ok
 test companion::tests::only_a_tv_without_encryption_uses_the_tool ... ok
 test companion::tests::reads_every_tv_and_nothing_else ... ok
-test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
 test companion::tests::incomplete_details_are_not_a_pairing ... ok
+test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
 test recovery::tests::a_forgotten_tv_closes_its_open_connection ... ok
 test recovery::tests::a_moved_tv_is_found_and_its_address_saved ... ok
 test recovery::tests::a_refused_key_is_never_sent_twice ... ok
