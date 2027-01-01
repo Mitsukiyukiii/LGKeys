@@ -6,7 +6,6 @@ use std::{
     cell::{Cell, RefCell},
     env,
     mem::{size_of, zeroed},
-    path::PathBuf,
     ptr::{null, null_mut},
     sync::mpsc,
 };
@@ -127,6 +126,9 @@ impl App {
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
+        let (title, button) = p.setup().unwrap_or_default();
+        ui.set_setup(title.into());
+        ui.set_setup_button(button.into());
         ui.set_offline(p.status == Status::Disconnected);
     }
 
@@ -299,7 +301,8 @@ impl App {
         // Slint creates the native window a moment later.
         SetTimer(self.hwnd, FRONT, 15, None);
         let status = self.panel.borrow().status;
-        if !status.retry() {
+        // Setup may have been finished in LGTV Companion since.
+        if !status.retry() || matches!(status, Status::Failed(e) if e.setup()) {
             self.refresh();
         }
     }
@@ -404,6 +407,13 @@ impl App {
             ui.on_nudge(|level| self.nudge(level));
             ui.on_apply(|level| self.send(Some(level.clamp(0, 100) as u8)));
             ui.on_retry(|| self.retry());
+            ui.on_fix_setup(|| {
+                if self.panel.borrow().status == Status::Failed(Failure::NotPaired) {
+                    companion::open();
+                } else {
+                    companion::open_downloads();
+                }
+            });
             ui.on_disconnect(|| self.disconnect());
             ui.on_reconnect(|| self.reconnect());
             ui.on_resized(|settings| self.resized(settings));
@@ -450,10 +460,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
 }
 
 pub fn run() -> Result<(), String> {
-    let exe =
-        PathBuf::from(env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
-            .join("LGTV Companion")
-            .join("LGTVcli.exe");
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let previous = FindWindowW(CLASS, null());
@@ -464,10 +470,8 @@ pub fn run() -> Result<(), String> {
             PostMessageW(previous, SHOW, 0, 0);
             return Ok(());
         }
-        let config = direct::config_path().ok_or("Companion configuration folder unavailable.")?;
-        if !exe.is_file() && !config.is_file() {
-            return Err("Install LGTV Companion in its default folder and pair Device1.".into());
-        }
+        let source =
+            companion::Source::standard().ok_or("Windows’ shared settings folder is unavailable.")?;
         let icon = tray::icon();
         if icon.is_null() {
             return Err("Could not create the LGKeys tray icon.".into());
@@ -529,7 +533,8 @@ pub fn run() -> Result<(), String> {
                     PostMessageW(address as HWND, RESULT, 0, 0);
                 }
             };
-            let tv = backend::Backend::new(direct::Companion::new(config), backend::Cli(&exe));
+            let cli = source.cli();
+            let tv = backend::Backend::new(direct::Dialer::new(source), cli);
             worker(tv, rx, post);
         });
         let a: &'static App = Box::leak(Box::new(App {

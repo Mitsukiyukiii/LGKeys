@@ -2,6 +2,8 @@ use super::*;
 use crate::backend::Backend;
 use std::{
     cell::{Cell, RefCell},
+    fs,
+    path::PathBuf,
     rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -16,6 +18,14 @@ fn config(ip: Ipv4Addr) -> String {
     format!(
         r#"{{"Device1":{{"IP":"{ip}","SessionKey":"synthetic","MAC":["020000000009"],"NewSockConnect":true}}}}"#
     )
+}
+
+fn pairing(ip: Ipv4Addr) -> Pairing {
+    Pairing {
+        ip,
+        key: "synthetic".into(),
+        macs: vec![MAC],
+    }
 }
 
 fn end() -> Instant {
@@ -78,9 +88,7 @@ impl Lan for Rc<Network> {
 
 #[test]
 fn live_saved_address_needs_no_discovery_and_expiry_does_no_io() {
-    let Config::Paired(tv) = companion::parse(&config(OLD)) else {
-        panic!()
-    };
+    let tv = pairing(OLD);
     let lan = Rc::new(Network::default());
     lan.old.set(Some(MAC));
     assert_eq!(locate(&lan, &tv, end()), Ok(OLD));
@@ -91,9 +99,7 @@ fn live_saved_address_needs_no_discovery_and_expiry_does_no_io() {
 
 #[test]
 fn recover_cold_cache_and_reassigned_lease_but_refuse_stale_or_ambiguous_matches() {
-    let Config::Paired(tv) = companion::parse(&config(OLD)) else {
-        panic!()
-    };
+    let tv = pairing(OLD);
     let lan = Rc::new(Network::default());
     lan.new.set(Some(MAC));
     assert_eq!(locate(&lan, &tv, end()), Ok(NEW));
@@ -110,9 +116,7 @@ fn recover_cold_cache_and_reassigned_lease_but_refuse_stale_or_ambiguous_matches
 
 #[test]
 fn stale_cached_hint_cannot_suppress_discovery() {
-    let Config::Paired(tv) = companion::parse(&config(OLD)) else {
-        panic!()
-    };
+    let tv = pairing(OLD);
     let lan = Rc::new(Network::default());
     lan.old_timeout.set(true);
     lan.stale_hint.set(true);
@@ -124,9 +128,7 @@ fn stale_cached_hint_cannot_suppress_discovery() {
 
 #[test]
 fn a_repeated_arp_request_still_finds_a_live_or_moved_tv() {
-    let Config::Paired(tv) = companion::parse(&config(OLD)) else {
-        panic!()
-    };
+    let tv = pairing(OLD);
     let lan = Rc::new(Network::default());
     lan.slow.set(true);
     lan.old.set(Some(MAC));
@@ -165,6 +167,10 @@ impl Settings {
             .write_all(config(OLD).as_bytes())
             .unwrap();
         Self(path)
+    }
+    // The mock tool on Unix sits beside its settings.
+    fn source(&self) -> Source {
+        Source::new(self.0.clone(), self.0.with_extension(""))
     }
     fn check(&self, ip: Ipv4Addr) {
         assert!(fs::read_to_string(&self.0).unwrap() == config(ip));
@@ -220,7 +226,7 @@ fn registration_updates_the_address_and_preserves_the_socket() {
     let settings = Settings::new();
     let lan = Rc::new(Network::default());
     lan.new.set(Some(MAC));
-    let mut dial = Companion::with(settings.0.clone(), lan, Transport::default());
+    let mut dial = Dialer::with(settings.source(), lan, Transport::default());
     assert!(dial.connect(end()).unwrap().is_some());
     assert_eq!(dial.direct.opened, [NEW]);
     settings.check(NEW);
@@ -232,7 +238,7 @@ fn read_only_validation_does_not_persist_a_move() {
     let settings = Settings::new();
     let lan = Rc::new(Network::default());
     lan.new.set(Some(MAC));
-    let mut dial = Companion::with(settings.0.clone(), lan, Transport::default());
+    let mut dial = Dialer::with(settings.source(), lan, Transport::default());
     dial.read_only = true;
     assert!(dial.connect(end()).unwrap().is_some());
     assert_eq!(dial.before_cli(end()), Err(Failure::Unavailable));
@@ -248,7 +254,7 @@ fn uncertain_write_then_move_verifies_by_cli_without_a_second_write() {
     let calls = direct.session.clone();
     let cli = Calls::default();
     let mut backend = Backend::new(
-        Companion::with(settings.0.clone(), lan.clone(), direct),
+        Dialer::with(settings.source(), lan.clone(), direct),
         cli.clone(),
     );
     assert_eq!(backend.set(40, end()), Ok(()));
@@ -276,11 +282,34 @@ fn failed_endpoint_check_blocks_both_config_mutation_and_cli() {
     };
     let cli = Calls::default();
     let mut backend = Backend::new(
-        Companion::with(settings.0.clone(), lan, direct),
+        Dialer::with(settings.source(), lan, direct),
         cli.clone(),
     );
     assert_eq!(backend.set(40, end()), Err(Failure::Unavailable));
     settings.check(OLD);
+    assert!(cli.0.borrow().is_empty());
+}
+
+#[test]
+fn a_removed_pairing_stops_both_routes_until_it_is_back() {
+    let settings = Settings::new();
+    let exe = settings.0.with_extension("");
+    fs::write(&exe, "").unwrap();
+    let lan = Rc::new(Network::default());
+    lan.old.set(Some(MAC));
+    let direct = Transport::default();
+    let calls = direct.session.clone();
+    let cli = Calls::default();
+    let mut backend = Backend::new(Dialer::with(settings.source(), lan, direct), cli.clone());
+    assert_eq!(backend.read(end()), Ok(40));
+    fs::write(&settings.0, "{}").unwrap();
+    backend.disconnect();
+    assert_eq!(backend.set(60, end()), Err(Failure::NotPaired));
+    fs::remove_file(&exe).unwrap();
+    assert_eq!(backend.read(end()), Err(Failure::NoCompanion));
+    fs::write(&settings.0, config(OLD)).unwrap();
+    assert_eq!(backend.read(end()), Ok(40));
+    assert_eq!(*calls.0.borrow(), ["read", "read"]);
     assert!(cli.0.borrow().is_empty());
 }
 
@@ -311,8 +340,8 @@ esac
         ..Transport::default()
     };
     let mut backend = Backend::new(
-        Companion::with(settings.0.clone(), lan, direct),
-        crate::backend::Cli(&exe),
+        Dialer::with(settings.source(), lan, direct),
+        settings.source().cli(),
     );
     assert_eq!(backend.set(40, end()), Ok(()));
     assert_eq!(backend.read(end()), Ok(40));

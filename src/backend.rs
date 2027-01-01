@@ -1,9 +1,6 @@
 //! A connection belongs to the request worker. Only reads are safe to replay.
-use crate::{parse_model, read, run_cli, webos, Action, Failure};
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use crate::{webos, Failure};
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
@@ -14,20 +11,6 @@ pub(crate) trait Tv {
     fn model(&mut self, deadline: Instant) -> Result<String, Failure>;
     // The next call connects again.
     fn disconnect(&mut self) {}
-}
-
-pub(crate) struct Cli<'a>(pub &'a Path);
-
-impl Tv for Cli<'_> {
-    fn read(&mut self, deadline: Instant) -> Result<u8, Failure> {
-        read(self.0, deadline)
-    }
-    fn set(&mut self, target: u8, deadline: Instant) -> Result<(), Failure> {
-        run_cli(self.0, Action::Set(target), deadline).map(drop)
-    }
-    fn model(&mut self, deadline: Instant) -> Result<String, Failure> {
-        parse_model(&run_cli(self.0, Action::Model, deadline)?).ok_or(Failure::Readback)
-    }
 }
 
 impl<W: webos::Wire> Tv for webos::Session<W> {

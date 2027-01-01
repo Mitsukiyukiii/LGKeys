@@ -1,0 +1,62 @@
+{
+    "Device1": {
+        "CheckHdmiInputWhenPoweringOff": false,
+        "Enabled": true,
+        "IP": "10.0.0.42",
+        "MAC": [
+            "02:00:00:00:00:AB",
+            "02:00:00:00:00:CD"
+        ],
+        "Name": "Living room",
+        "NewSockConnect": true,
+        "NicLuid": 18446744073709551615,
+        "PersistentConnectionLevel": 0,
+        "SessionKey": "synthetic-key",
+        "SetHdmiInput": false,
+        "SetHdmiInputDelay": 1,
+        "SourceHdmiInput": 1,
+        "Subnet": "255.255.255.0",
+        "WOL": 1
+    },
+    "Device2": {
+        "CheckHdmiInputWhenPoweringOff": false,
+        "Enabled": true,
+        "IP": "10.0.0.43",
+        "MAC": [
+            "02:00:00:00:00:EF"
+        ],
+        "Name": "Bedroom",
+        "NewSockConnect": true,
+        "NicLuid": 0,
+        "PersistentConnectionLevel": 0,
+        "SessionKey": "",
+        "SetHdmiInput": false,
+        "SetHdmiInputDelay": 1,
+        "SourceHdmiInput": 2,
+        "WOL": 1
+    },
+    "LGTV Companion": {
+        "AdhereDisplayTopology": false,
+        "BlankWhenIdle": false,
+        "BlankWhenIdleDelay": 10,
+        "BlankWhenIdleFullscreenDisable": false,
+        "BlankWhenIdleIgnoreSystemWideFallback": false,
+        "BlankWhenIdleProcessControl": false,
+        "BlankWhenIdleVWLDisable": false,
+        "BlankWhenIdleVWLDisableFocus": false,
+        "BlankWhenIdleVWLDisableFullscreen": false,
+        "ExternalAPI": false,
+        "IgnoredKeys": false,
+        "IgnoredKeysList": [],
+        "KeepTopologyOnBoot": false,
+        "LogLevel": 1,
+        "MuteSpeakers": false,
+        "PowerOnTimeOut": 40,
+        "RemoteStream": false,
+        "RemoteStreamEndMode": 0,
+        "RemoteStreamPowerOff": true,
+        "TimingShutdown": 0,
+        "UpdaterMode": 1,
+        "Version": 3
+    }
+}

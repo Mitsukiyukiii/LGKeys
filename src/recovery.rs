@@ -1,13 +1,11 @@
 //! Keep both transports on the paired device when its DHCP lease changes.
 use crate::{
     backend::{Connector, Tv},
-    companion::{self, Config, Pairing},
+    companion::{Pairing, Saved, Source},
     Failure,
 };
 use std::{
-    fs,
     net::Ipv4Addr,
-    path::PathBuf,
     sync::mpsc::{self, RecvTimeoutError, Sender},
     time::{Duration, Instant, SystemTime},
 };
@@ -152,11 +150,11 @@ fn locate(lan: &impl Lan, tv: &Pairing, end: Instant) -> Result<Ipv4Addr, Failur
 struct Target {
     tv: Pairing,
     // Only a move needs a compare-before-write snapshot.
-    previous: Option<String>,
+    previous: Option<Saved>,
 }
 
-pub(crate) struct Companion<L, D> {
-    path: PathBuf,
+pub(crate) struct Dialer<L, D> {
+    source: Source,
     lan: L,
     direct: D,
     modified: Option<SystemTime>,
@@ -165,10 +163,10 @@ pub(crate) struct Companion<L, D> {
     pub(crate) read_only: bool,
 }
 
-impl<L: Lan, D: Direct> Companion<L, D> {
-    pub(crate) fn with(path: PathBuf, lan: L, direct: D) -> Self {
+impl<L: Lan, D: Direct> Dialer<L, D> {
+    pub(crate) fn with(source: Source, lan: L, direct: D) -> Self {
         Self {
-            path,
+            source,
             lan,
             direct,
             modified: None,
@@ -178,35 +176,34 @@ impl<L: Lan, D: Direct> Companion<L, D> {
         }
     }
 
-    fn timestamp(&self) -> Option<SystemTime> {
-        fs::metadata(&self.path).and_then(|m| m.modified()).ok()
-    }
-
     fn target(&mut self, end: Instant) -> Result<Option<Target>, Failure> {
         if Instant::now() >= end {
             return Err(Failure::Timeout);
         }
-        let stamp = self.timestamp();
-        let raw = fs::read_to_string(&self.path).unwrap_or_default();
-        let mut tv = match companion::parse(&raw) {
-            Config::Paired(tv) => tv,
-            Config::CliOnly if !self.paired => return Ok(None),
+        let stamp = self.source.stamp();
+        let saved = match self.source.load()? {
+            Some(saved) => saved,
+            None if !self.paired => return Ok(None),
             // Don't silently downgrade after a previously verified config
-            // becomes unreadable or another device aliases Device1.
-            _ => return Err(Failure::Unavailable),
+            // becomes unreadable.
+            None => return Err(Failure::Unavailable),
         };
         self.paired = true;
-        let live = locate(&self.lan, &tv, limit(end, 3000))?;
-        if self.timestamp() != stamp {
+        let live = locate(&self.lan, &saved.tv, limit(end, 3000))?;
+        if self.source.stamp() != stamp {
             return Err(Failure::Unavailable);
         }
-        let previous = (tv.ip != live).then_some(raw);
-        tv.ip = live;
+        let tv = Pairing {
+            ip: live,
+            key: saved.tv.key.clone(),
+            macs: saved.tv.macs.clone(),
+        };
+        let previous = (saved.tv.ip != live).then_some(saved);
         Ok(Some(Target { tv, previous }))
     }
 
     fn sync(&mut self, target: &Target, end: Instant, registered: bool) -> Result<(), Failure> {
-        if let Some(raw) = &target.previous {
+        if let Some(saved) = &target.previous {
             #[cfg(test)]
             if self.read_only {
                 return if registered {
@@ -219,28 +216,28 @@ impl<L: Lan, D: Direct> Companion<L, D> {
             if !confirm(&self.lan, &target.tv, target.tv.ip, end)? {
                 return Err(Failure::Unavailable);
             }
-            if let Err(err) = companion::sync::update_ip(&self.path, raw, target.tv.ip) {
+            if let Err(err) = self.source.save_ip(saved, target.tv.ip) {
                 // A locked or read-only file needn't disable a verified socket.
                 // A changed snapshot or a CLI dispatch must fail closed.
-                if !registered || fs::read_to_string(&self.path).as_ref().ok() != Some(raw) {
+                if !registered || !self.source.unchanged(saved) {
                     return Err(err);
                 }
             }
-            self.modified = self.timestamp();
+            self.modified = self.source.stamp();
         }
         Ok(())
     }
 }
 
-impl<L: Lan, D: Direct> Connector for Companion<L, D> {
+impl<L: Lan, D: Direct> Connector for Dialer<L, D> {
     type Session = D::Session;
 
     fn changed(&self) -> bool {
-        self.timestamp() != self.modified
+        self.source.stamp() != self.modified
     }
 
     fn connect(&mut self, end: Instant) -> Result<Option<Self::Session>, Failure> {
-        self.modified = self.timestamp();
+        self.modified = self.source.stamp();
         let Some(target) = self.target(end)? else {
             return Ok(None);
         };

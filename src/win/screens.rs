@@ -8,7 +8,7 @@ use slint::{
     },
     PhysicalSize, PlatformError, Rgb8Pixel,
 };
-use std::{fs, rc::Rc};
+use std::{fs, path::PathBuf, rc::Rc};
 
 struct Offscreen(Rc<MinimalSoftwareWindow>);
 impl Platform for Offscreen {
@@ -65,6 +65,20 @@ fn draw_all() {
             0,
             0,
         ),
+        (
+            "not-installed",
+            false,
+            Status::Failed(Failure::NoCompanion),
+            0,
+            0,
+        ),
+        (
+            "not-paired",
+            true,
+            Status::Failed(Failure::NotPaired),
+            0,
+            0,
+        ),
         ("disconnected", false, Status::Disconnected, 1, 1),
         ("settings-dark", false, Status::Ready, 1, 0),
         ("settings-light", true, Status::Ready, 1, 0),
@@ -76,7 +90,10 @@ fn draw_all() {
         let first = p.request(None);
         p.finish(first.revision, Ok(40));
         p.status = state;
-        ui.set_known(true);
+        let (title, button) = p.setup().unwrap_or_default();
+        ui.set_setup(title.into());
+        ui.set_setup_button(button.into());
+        ui.set_known(title.is_empty());
         ui.set_level(p.shown().unwrap().into());
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());

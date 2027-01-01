@@ -1,7 +1,7 @@
 //! LGTVcli loads the shared config on every launch. Only change Device1.IP
 //! after discovery has verified the paired MAC on the same link.
-use super::{parse, Config};
-use crate::{Failure, DEVICE};
+use super::{parse, Config, DEVICE};
+use crate::Failure;
 use std::{
     collections::HashSet,
     fs::{File, OpenOptions},

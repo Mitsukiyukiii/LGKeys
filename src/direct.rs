@@ -1,17 +1,15 @@
 //! WinHTTP owns TLS, the WebSocket upgrade, frame validation and ping replies.
 //! All TV I/O is performed off the window thread.
 use crate::{
-    companion::Pairing,
+    companion::{Pairing, Source},
     lan::Windows,
     recovery::{self, Direct},
     webos::{Session, Wire},
     Failure,
 };
 use std::{
-    ffi::{c_void, OsString},
+    ffi::c_void,
     net::{SocketAddr, TcpStream},
-    os::windows::ffi::OsStringExt,
-    path::PathBuf,
     ptr::{null, null_mut},
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
@@ -22,39 +20,14 @@ use windows_sys::{
     Win32::{
         Networking::WinHttp::*,
         Security::Cryptography::{CertFreeCertificateContext, CERT_CONTEXT},
-        UI::Shell::{SHGetFolderPathW, CSIDL_COMMON_APPDATA},
     },
 };
 
-pub(crate) fn config_path() -> Option<PathBuf> {
-    // Match LGTVcli's shared folder even when a launcher overrides ProgramData.
-    let mut dir = [0u16; 260];
-    // SAFETY: SHGetFolderPathW writes at most MAX_PATH UTF-16 code units.
-    let result = unsafe {
-        SHGetFolderPathW(
-            null_mut(),
-            CSIDL_COMMON_APPDATA as i32,
-            null_mut(),
-            0,
-            dir.as_mut_ptr(),
-        )
-    };
-    let len = dir.iter().position(|c| *c == 0)?;
-    if result != 0 || len == 0 {
-        return None;
-    }
-    Some(
-        PathBuf::from(OsString::from_wide(&dir[..len]))
-            .join("LGTV Companion")
-            .join("config.json"),
-    )
-}
+pub(crate) type Dialer = recovery::Dialer<Windows, WebOs>;
 
-pub(crate) type Companion = recovery::Companion<Windows, WebOs>;
-
-impl Companion {
-    pub(crate) fn new(path: PathBuf) -> Self {
-        Self::with(path, Windows, WebOs { certificate: None })
+impl Dialer {
+    pub(crate) fn new(source: Source) -> Self {
+        Self::with(source, Windows, WebOs { certificate: None })
     }
 }
 
@@ -382,15 +355,28 @@ impl Wire for Socket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Connector;
+    use crate::{
+        backend::{Connector, Tv},
+        companion::Cli,
+    };
     use std::time::Duration;
+
+    fn deadline() -> Instant {
+        Instant::now() + Duration::from_secs(5)
+    }
+
+    fn live() -> (Dialer, Cli) {
+        let source = Source::standard().expect("Companion folder unavailable");
+        let cli = source.cli();
+        let mut connector = Dialer::new(source);
+        connector.read_only = true;
+        (connector, cli)
+    }
 
     #[test]
     #[ignore = "requires a paired, powered-on Device1 on this LAN"]
     fn direct_read_only() {
-        let mut connector = Companion::new(config_path().expect("Companion folder unavailable"));
-        connector.read_only = true;
-        let deadline = || Instant::now() + Duration::from_secs(5);
+        let (mut connector, _) = live();
         let mut session = connector
             .connect(deadline())
             .expect("device identity conflict")
@@ -399,5 +385,63 @@ mod tests {
         session.model(deadline()).expect("model lookup");
         session.read(deadline()).expect("repeat read");
         assert!(!connector.changed());
+    }
+
+    // Returns what the TV reports once it matches, or its last answer.
+    fn settle(tv: &mut dyn Tv, want: u8) -> u8 {
+        let mut level = tv.read(deadline()).expect("readback");
+        for _ in 0..8 {
+            if level == want {
+                break;
+            }
+            thread::sleep(Duration::from_millis(250));
+            level = tv.read(deadline()).expect("readback");
+        }
+        level
+    }
+
+    #[test]
+    #[ignore = "changes the OLED brightness of a paired, powered-on Device1, then restores it"]
+    fn brightness_round_trip() {
+        let (mut connector, mut cli) = live();
+        let mut tv = connector
+            .connect(deadline())
+            .expect("device identity conflict")
+            .expect("direct session unavailable");
+        let original = tv.read(deadline()).expect("initial read");
+        println!("original {original}");
+        // Something else may be using the TV, so start only from a steady level.
+        for _ in 0..3 {
+            thread::sleep(Duration::from_secs(2));
+            assert_eq!(tv.read(deadline()), Ok(original), "the level is moving");
+        }
+        let step = |by: u8| if original <= 90 { original + by } else { original - by };
+        let mut last = original;
+        for (target, by_cli) in [(step(3), false), (step(6), false), (step(1), true)] {
+            let before = tv.read(deadline()).expect("read before a change");
+            assert_eq!(before, last, "changed by something else, left alone");
+            let sent = if by_cli {
+                cli.set(target, deadline())
+            } else {
+                Tv::set(&mut tv, target, deadline())
+            };
+            let level = settle(&mut tv, target);
+            let route = if by_cli { "LGTVcli" } else { "direct" };
+            println!("set {target} by {route}: {sent:?}, TV reports {level}");
+            if level != target {
+                println!("stopping early");
+                last = level;
+                break;
+            }
+            last = target;
+        }
+        let before = tv.read(deadline()).expect("read before restoring");
+        assert_eq!(before, last, "changed by something else, left alone");
+        Tv::set(&mut tv, original, deadline()).expect("restore");
+        let direct = settle(&mut tv, original);
+        let fallback = cli.read(deadline());
+        println!("restored: TV reports {direct} directly and {fallback:?} through LGTVcli");
+        assert_eq!((direct, fallback), (original, Ok(original)));
+        assert_ne!(last, original, "no change reached the TV");
     }
 }

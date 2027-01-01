@@ -1,14 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 use std::{
-    path::Path,
-    process::{Command, Stdio},
     sync::mpsc::Receiver,
     thread,
     time::{Duration, Instant},
 };
 
-const DEVICE: &str = "Device1";
 // US top row, left to right. VK_OEM_3 = grave/tilde, 0x30..39 = regular digits.
 const KEYS: &[u32; 11] = &[
     0xc0, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x30,
@@ -37,69 +34,14 @@ enum Failure {
     Unavailable,
     Readback,
     Range,
+    NoCompanion,
+    NotPaired,
 }
-
-enum Action {
-    Read,
-    Set(u8),
-    Model,
-}
-
-fn run_cli(exe: &Path, action: Action, deadline: Instant) -> Result<String, Failure> {
-    if Instant::now() >= deadline {
-        return Err(Failure::Timeout);
+impl Failure {
+    // The person has to do something in LGTV Companion first.
+    fn setup(self) -> bool {
+        matches!(self, Self::NoCompanion | Self::NotPaired)
     }
-    let mut cmd = Command::new(exe);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    match action {
-        Action::Set(v) if v > 100 => return Err(Failure::Range),
-        Action::Set(v) => {
-            cmd.arg("-backlight").arg(v.to_string());
-        }
-        Action::Read => {
-            cmd.args([
-                "-ok",
-                "backlight",
-                "-get_system_settings",
-                "picture",
-                r#"["backlight"]"#,
-            ]);
-        }
-        Action::Model => {
-            cmd.args(["-ok", "modelName", "-request", "system/getSystemInfo"]);
-        }
-    }
-    let mut child = cmd.arg(DEVICE).spawn().map_err(|_| Failure::Start)?;
-    let limit = deadline.min(Instant::now() + Duration::from_secs(6));
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < limit => thread::sleep(Duration::from_millis(15)),
-            event => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(if event.is_err() {
-                    Failure::Unavailable
-                } else {
-                    Failure::Timeout
-                });
-            }
-        }
-    }
-    let out = child.wait_with_output().map_err(|_| Failure::Unavailable)?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let luna = matches!(action, Action::Set(_)) && text.contains("Cannot relay luna response");
-    if !luna && (!out.status.success() || text.contains("\"error\"")) {
-        return Err(Failure::Unavailable);
-    }
-    Ok(text)
 }
 
 fn parse_model(raw: &str) -> Option<String> {
@@ -126,10 +68,6 @@ fn short_model(name: &str) -> &str {
         }
         _ => name,
     }
-}
-
-fn read(exe: &Path, deadline: Instant) -> Result<u8, Failure> {
-    parse_level(&run_cli(exe, Action::Read, deadline)?).ok_or(Failure::Readback)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,17 +185,32 @@ impl Panel {
     // The short state beside the TV name.
     fn connection(&self) -> &'static str {
         match (self.status, self.confirmed) {
+            (Status::Failed(e), _) if e.setup() => "Not set up",
             (Status::Failed(_), _) => "Not responding",
             (Status::Disconnected, _) => "Disconnected",
             (_, None) => "Connecting…",
             _ => "Connected",
         }
     }
+    // What is missing in LGTV Companion, and the button that helps with it.
+    fn setup(&self) -> Option<(&'static str, &'static str)> {
+        match self.status {
+            Status::Failed(Failure::NoCompanion) => {
+                Some(("LGTV Companion isn’t installed", "Get Companion"))
+            }
+            Status::Failed(Failure::NotPaired) => {
+                Some(("No TV paired in LGTV Companion", "Open Companion"))
+            }
+            _ => None,
+        }
+    }
     // The line under the brightness heading.
     fn say(&self) -> String {
         match (self.status, self.confirmed) {
             (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
-            (Status::Failed(_), _) => "TV not responding".into(),
+            (Status::Failed(Failure::NoCompanion), _) => "LGKeys needs it.".into(),
+            (Status::Failed(Failure::NotPaired), _) => "Pair it, then retry.".into(),
+            (Status::Failed(_), _) => "TV not responding. Is it on?".into(),
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
             (Status::Mismatch, None) => "TV kept another value".into(),
             (Status::Reading, _) => "Checking the TV…".into(),

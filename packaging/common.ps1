@@ -107,13 +107,9 @@ function Copy-Licenses([string] $Destination) {
     [IO.File]::WriteAllText((Join-Path $Destination 'Rust crates.txt'), ($all -join "`r`n"))
 }
 
-# LGKeys opens its panel only when Companion's config exists. No TV is involved.
-# Tests write that file, so they run only on a disposable CI machine.
+# No TV is involved, but tests install things, so they run only on a disposable CI machine.
 function Initialize-TestMachine {
     if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Run this only in GitHub Actions.' }
-    $config = Join-Path $env:ProgramData 'LGTV Companion\config.json'
-    New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
-    [IO.File]::WriteAllText($config, '{}')
     Add-Type -Namespace Smoke -Name User32 -MemberDefinition @"
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
 "@

@@ -1,0 +1,80 @@
+# Temporary, for this branch only. Commits short results to ci-companion because
+# run logs need a sign-in. Remove before merging.
+name: Companion check
+on:
+  push:
+    branches: [claude/project-thread-h9vb9i]
+    paths-ignore: ["ci-companion/**"]
+permissions:
+  contents: write
+concurrency:
+  group: companion-check
+  cancel-in-progress: true
+env:
+  RUSTFLAGS: -C target-feature=+crt-static
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: companion-${{ github.run_id }}
+          restore-keys: companion-
+      - name: Compile and test
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          Remove-Item -Recurse -Force ci-companion -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory ci-companion | Out-Null
+          function Step($name, [string[]] $a) {
+            $t = Get-Date
+            $log = & cargo @a 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+            $keep = $log | Where-Object { $_ -notmatch '^\s*(Compiling|Downloaded|Downloading|Checking|Locking|Adding) ' }
+            @("exit $code, $([int]((Get-Date) - $t).TotalSeconds) s") + @($keep | Select-Object -Last 220) | Set-Content "ci-companion/$name.txt"
+          }
+          Step fmt @('fmt', '--all')
+          git diff -- 'src/*.rs' | Set-Content ci-companion/fmt.diff
+          Step clippy @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
+          Step test @('test', '--locked')
+          Step build @('build', '--release', '--locked')
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem target/screens/not-*.bmp -ErrorAction SilentlyContinue | ForEach-Object {
+            $b = [Drawing.Image]::FromFile($_.FullName)
+            $b.Save("$pwd\ci-companion\$($_.BaseName).png", [Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
+          }
+          exit 0
+      - name: Installer
+        shell: powershell
+        timeout-minutes: 25
+        continue-on-error: true
+        run: |
+          $log = try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist *>&1; ./packaging/test-companion.ps1 -Dist dist -Pictures ci-companion *>&1; "all installer steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace }
+          $log | Out-String -Width 200 | Set-Content ci-companion/installer.txt
+      - name: Live test program
+        if: contains(github.event.head_commit.message, '[live test]')
+        shell: pwsh
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: s
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_TEST_STRIP: symbols
+        run: |
+          $exe = cargo test --locked --no-run --message-format=json | ForEach-Object { ($_ | ConvertFrom-Json).executable } | Where-Object { $_ } | Select-Object -Last 1
+          Copy-Item $exe live-test.exe
+          Compress-Archive live-test.exe ci-companion/live-test.zip
+      - name: Save results
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f ci-companion
+          git commit -m 'Companion check results [skip ci]'
+          git pull --rebase origin $env:GITHUB_REF_NAME
+          git push origin HEAD:$env:GITHUB_REF_NAME

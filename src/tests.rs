@@ -79,7 +79,7 @@ fi
         }
         drop(tx);
         let got = std::cell::Cell::new(None);
-        worker(backend::Cli(&exe), rx, |event| {
+        worker(companion::Cli(exe.clone()), rx, |event| {
             if let Event::Done(id, r) = event {
                 got.set(Some((id, r)));
             }
@@ -109,8 +109,8 @@ fi
     fs::write(dir.join("reads"), "").unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let (out, events) = std::sync::mpsc::channel();
-    let path = exe.clone();
-    let handle = thread::spawn(move || worker(backend::Cli(&path), rx, |e| out.send(e).unwrap()));
+    let cli = companion::Cli(exe.clone());
+    let handle = thread::spawn(move || worker(cli, rx, |e| out.send(e).unwrap()));
     tx.send(Request::new(1, Some(40))).unwrap();
     assert!(matches!(events.recv().unwrap(), Event::Checking(1)));
     tx.send(Request::new(2, Some(50))).unwrap();
@@ -132,7 +132,10 @@ fi
     fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
     let t = Instant::now();
     assert_eq!(
-        read(&exe, t + Duration::from_millis(80)),
+        backend::Tv::read(
+            &mut companion::Cli(exe.clone()),
+            t + Duration::from_millis(80)
+        ),
         Err(Failure::Timeout)
     );
     assert!(t.elapsed() < Duration::from_secs(2));
@@ -268,9 +271,36 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     p.finish(r.revision, Err(Failure::Timeout));
     assert_eq!(
         (p.connection(), p.say()),
-        ("Not responding", "TV not responding".into())
+        ("Not responding", "TV not responding. Is it on?".into())
     );
     assert!(p.status.retry());
+    assert_eq!(p.setup(), None);
+}
+
+#[test]
+fn missing_setup_names_the_step_and_offers_a_button() {
+    for (problem, title, button) in [
+        (
+            Failure::NoCompanion,
+            "LGTV Companion isn’t installed",
+            "Get Companion",
+        ),
+        (
+            Failure::NotPaired,
+            "No TV paired in LGTV Companion",
+            "Open Companion",
+        ),
+    ] {
+        let mut p = Panel::new();
+        let r = p.request(None);
+        p.finish(r.revision, Err(problem));
+        assert_eq!(p.connection(), "Not set up");
+        assert_eq!(p.setup(), Some((title, button)));
+        assert!(p.status.retry());
+        let r = p.request(None);
+        p.finish(r.revision, Ok(40));
+        assert_eq!((p.connection(), p.setup()), ("Connected", None));
+    }
 }
 
 #[test]
