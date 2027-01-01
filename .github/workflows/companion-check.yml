@@ -13,7 +13,22 @@ concurrency:
 env:
   RUSTFLAGS: -C target-feature=+crt-static
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: |
+          code=0; cargo test --locked > log 2>&1 || code=$?
+          { echo "exit $code"; grep -vE '^ *(Compiling|Downloaded|Downloading) ' log; } > linux.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: linux.txt
   check:
+    needs: linux
+    if: always()
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -78,11 +93,17 @@ jobs:
           $exe = cargo test --locked --no-run --message-format=json | ForEach-Object { ($_ | ConvertFrom-Json).executable } | Where-Object { $_ } | Select-Object -Last 1
           Copy-Item $exe live-test.exe
           Compress-Archive live-test.exe ci-companion/live-test.zip
+      - uses: actions/download-artifact@v7
+        if: always()
+        continue-on-error: true
+        with:
+          name: linux
+          path: ci-companion
       - name: Save results
         if: always()
         shell: pwsh
         run: |
-          $summary = foreach ($name in 'fmt', 'clippy', 'test', 'build', 'setup-build', 'setup', 'setup-companion') {
+          $summary = foreach ($name in 'fmt', 'clippy', 'test', 'linux', 'build', 'setup-build', 'setup', 'setup-companion') {
             $file = "ci-companion/$name.txt"
             $ok = (Test-Path $file) -and [bool]((Get-Content $file) -match '^exit 0\b')
             "$(if ($ok) { 'pass' } else { 'FAIL' }) $name"

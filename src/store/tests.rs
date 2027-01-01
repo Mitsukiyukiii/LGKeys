@@ -57,7 +57,7 @@ fn key(store: &Store, id: &str) -> Result<String, Failure> {
 }
 
 #[test]
-fn a_saved_tv_comes_back_and_its_key_is_not_readable_in_the_file() {
+fn a_saved_tv_comes_back() {
     let folder = Folder::new();
     let store = folder.store();
     assert_eq!(store.list(), Ok(vec![]));
@@ -74,8 +74,6 @@ fn a_saved_tv_comes_back_and_its_key_is_not_readable_in_the_file() {
     assert_eq!(list[0].problem, None);
     assert_eq!(key(&store, &den).as_deref(), Ok("first-key"));
     assert_eq!(key(&store, &hall).as_deref(), Ok("other-key"));
-    let raw = fs::read_to_string(folder.file()).unwrap();
-    assert!(!raw.contains("first-key") && !raw.contains(&hex(b"first-key")));
     assert_eq!(folder.names(), ["TVs.json"]);
 
     // Pairing again replaces the same TV, in the same place.
@@ -90,6 +88,19 @@ fn a_saved_tv_comes_back_and_its_key_is_not_readable_in_the_file() {
     assert_eq!(store.forget(&den), Ok(false));
     assert_eq!(key(&store, &den), Err(Failure::TvGone));
     assert_eq!(key(&store, &hall).as_deref(), Ok("other-key"));
+}
+
+// Real encryption, which only Windows has.
+#[cfg(windows)]
+#[test]
+fn the_key_is_not_readable_in_the_file() {
+    let folder = Folder::new();
+    let store = folder.store();
+    let den = store.save("Den", &pairing("first-key", &[A])).unwrap();
+    let raw = fs::read_to_string(folder.file()).unwrap();
+    assert!(raw.contains("Den"));
+    assert!(!raw.contains("first-key") && !raw.contains(&hex(b"first-key")));
+    assert_eq!(key(&folder.store(), &den).as_deref(), Ok("first-key"));
 }
 
 #[test]

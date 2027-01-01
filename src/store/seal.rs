@@ -64,12 +64,21 @@ mod windows {
 #[cfg(windows)]
 pub(super) use windows::{close, open};
 
-// LGKeys does not run elsewhere. This only lets its tests run there.
-#[cfg(not(windows))]
+// LGKeys does not run elsewhere. Without real encryption a key must never be saved,
+// so only the tests get a stand-in.
+#[cfg(all(not(windows), not(test)))]
+pub(super) fn close(_: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+#[cfg(all(not(windows), not(test)))]
+pub(super) fn open(_: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+#[cfg(all(not(windows), test))]
 pub(super) fn close(data: &[u8]) -> Option<Vec<u8>> {
     Some([b"test", data].concat())
 }
-#[cfg(not(windows))]
+#[cfg(all(not(windows), test))]
 pub(super) fn open(data: &[u8]) -> Option<Vec<u8>> {
     data.strip_prefix(b"test").map(<[u8]>::to_vec)
 }

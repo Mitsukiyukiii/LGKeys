@@ -106,6 +106,8 @@ fn settle(tv: &mut dyn Tv, want: u8) -> u8 {
 #[test]
 #[ignore = "changes the OLED brightness of a real TV a little, then restores it"]
 fn live_brightness_round_trip() {
+    // The second connection stands in for another PC.
+    let mut other = Backend::new(Dialer::new(companions()));
     let mut tv = Backend::new(Dialer::new(companions()));
     let original = tv.read(deadline()).expect("initial read");
     println!("original {original}");
@@ -128,6 +130,7 @@ fn live_brightness_round_trip() {
         let sent = tv.set(target, deadline());
         last = settle(&mut tv, target);
         println!("set {target}: {sent:?}, TV reports {last}");
+        println!("the other connection reads {:?}", other.read(deadline()));
         if last != target {
             println!("stopping early");
             break;
