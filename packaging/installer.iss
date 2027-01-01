@@ -301,7 +301,7 @@ end;
 function RemoveCopyElsewhere: String;
 var
   Key, Folder, Uninstaller, Command: String;
-  Code: Integer;
+  Code, I: Integer;
 begin
   Result := '';
   Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{F7A4944C-8782-41A7-97B2-02B660D28CAD}_is1';
@@ -316,6 +316,10 @@ begin
     MoveSignIn := CompareText(Command, '"' + Folder + '\LGKeys.exe" --tray') = 0;
   if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     Result := 'The copy of LGKeys in ' + Folder + ' could not be removed. Remove it in Windows Settings, then try again.';
+  { The uninstaller deletes itself a moment after it ends. }
+  for I := 1 to 50 do
+    if FileExists(Uninstaller) then
+      Sleep(100);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

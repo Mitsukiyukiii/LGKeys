@@ -102,7 +102,8 @@ Write-Output 'PASS upgrade keeps both folders, even one it cannot reach, and nev
 # Moving the app takes its sign-in entry along and leaves no second copy.
 Set-ItemProperty $run LGKeys "`"$custom\LGKeys.exe`" --tray"
 Install-Quietly @("/DIR=`"$app`"")
-Assert (-not (Test-Path $custom)) 'The old copy is still there'
+for ($i = 0; $i -lt 50 -and (Test-Path $custom); $i++) { Start-Sleep -Milliseconds 200 }
+Assert (-not (Test-Path $custom)) "The old copy is still there: $((Get-ChildItem $custom -Force -ErrorAction SilentlyContinue).Name)"
 Assert ((Get-Value $run LGKeys) -eq "`"$app\LGKeys.exe`" --tray") 'The sign-in entry did not move'
 Assert ((Get-Value $own SettingsFolder) -eq $mine) 'Moving the app lost the settings folder'
 Write-Output 'PASS moving to another program folder'
