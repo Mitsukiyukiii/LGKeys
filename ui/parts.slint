@@ -232,3 +232,156 @@ export component Row inherits Rectangle {
         }
     }
 }
+
+// Opens a web page.
+export component Link inherits Press {
+    in property <string> text;
+    width: name.preferred-width;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    name := Label {
+        height: 100%;
+        text: root.text;
+        font-weight: 600;
+    }
+
+    Rectangle {
+        y: parent.height - 7px;
+        height: root.hover ? 2px : 1px;
+        background: Look.ink;
+    }
+}
+
+export struct TvOption {
+    name: string,
+    available: bool,
+}
+
+export component Dropdown inherits Press {
+    in property <string> label;
+    in property <[TvOption]> options;
+    in property <int> current: -1;
+    callback chosen(int);
+    property <int> marked;
+    property <string> shown: root.current >= 0 && root.current < root.options.length ? root.options[root.current].name : "Choose a TV";
+    width: 232px;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: root.label + ", " + root.shown;
+    accessible-action-default => {
+        root.clicked();
+    }
+    clicked => {
+        root.marked = max(0, root.current);
+        list.show();
+    }
+
+    function pick(i: int) {
+        if (i >= 0 && i < root.options.length && root.options[i].available) {
+            list.close();
+            if (i != root.current) {
+                root.chosen(i);
+            }
+        }
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Look.control;
+        background: root.hover ? Look.line : Look.soft;
+    }
+
+    Label {
+        x: 12px;
+        width: parent.width - 44px;
+        height: 100%;
+        text: root.shown;
+        font-size: 15px;
+        overflow: elide;
+    }
+
+    Path {
+        x: parent.width - 24px;
+        y: 13px;
+        width: 12px;
+        height: 6px;
+        viewbox-width: 12;
+        viewbox-height: 6;
+        stroke: Look.ink;
+        stroke-width: 1.5px;
+        commands: "M 1 0 L 6 5 L 11 0";
+    }
+
+    list := PopupWindow {
+        y: root.height + 4px;
+        width: root.width;
+        height: root.options.length * 32px + 2px;
+        close-policy: close-on-click-outside;
+
+        keys := FocusScope {
+            init => {
+                self.focus();
+            }
+            key-pressed(event) => {
+                if (event.text == Key.DownArrow) {
+                    root.marked = min(root.marked + 1, root.options.length - 1);
+                } else if (event.text == Key.UpArrow) {
+                    root.marked = max(root.marked - 1, 0);
+                } else if (event.text == Key.Return || event.text == " ") {
+                    root.pick(root.marked);
+                } else if (event.text == Key.Escape) {
+                    list.close();
+                }
+                return accept;
+            }
+
+            Rectangle {
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Look.control;
+                background: Look.bg;
+            }
+
+            for option[i] in root.options: Rectangle {
+                x: 1px;
+                y: 1px + i * 32px;
+                width: parent.width - 2px;
+                height: 32px;
+                background: root.marked == i ? Look.soft : transparent;
+                accessible-role: list-item;
+                accessible-label: option.name + (option.available ? "" : ", not paired");
+                accessible-action-default => {
+                    root.pick(i);
+                }
+
+                Label {
+                    x: 11px;
+                    width: parent.width - 22px;
+                    height: 100%;
+                    text: option.name + (option.available ? "" : " (not paired)");
+                    font-size: 15px;
+                    font-weight: root.current == i ? 600 : 400;
+                    overflow: elide;
+                    color: option.available ? Look.ink : Look.mute;
+                }
+
+                TouchArea {
+                    changed has-hover => {
+                        if (self.has-hover) {
+                            root.marked = i;
+                        }
+                    }
+                    clicked => {
+                        root.pick(i);
+                    }
+                }
+            }
+        }
+    }
+}

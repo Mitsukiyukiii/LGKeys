@@ -2,11 +2,15 @@
 import "./fonts/Archivo-Regular.ttf";
 import "./fonts/Archivo-SemiBold.ttf";
 import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
-import { Look, Label, Press, Action, Choice, Toggle, Tab, Heading, Row } from "./parts.slint";
+import { Look, Label, Press, Action, Choice, Dropdown, Link, TvOption, Toggle, Tab, Heading, Row } from "./parts.slint";
 
+<<<<<<< HEAD
 import { HotkeysTab, HotkeyView } from "./shortcuts.slint";
 
 export { Look, HotkeyView }
+=======
+export { Look, TvOption }
+>>>>>>> origin/claude/project-thread-jylnaz
 
 component Shade inherits Press {
     in property <HotkeyView> hotkey;
@@ -89,7 +93,7 @@ component Dimmer {
     forward-focus: keys;
     accessible-role: slider;
     accessible-enabled: root.enabled;
-    accessible-label: "OLED brightness";
+    accessible-label: "Brightness";
     accessible-value: root.known ? "" + root.level : "";
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
@@ -176,7 +180,7 @@ component Dimmer {
         background: Look.ink;
     }
 
-    Rectangle {
+    if root.known: Rectangle {
         x: root.thumb - self.width / 2;
         y: (parent.height - self.height) / 2;
         width: root.ring ? 28px : 22px;
@@ -224,6 +228,12 @@ export component PanelWindow inherits Window {
     in property <image> app-icon;
     in property <string> name;
     in property <string> model;
+    in property <string> tv-name;
+    in property <string> ip;
+    in property <string> mac;
+    in property <[TvOption]> tvs;
+    // -1 until one is picked
+    in property <int> tv;
     in property <string> connection;
     in property <string> status;
     in property <bool> failed;
@@ -238,7 +248,6 @@ export component PanelWindow inherits Window {
     in property <string> hotkey-note;
     in property <bool> hotkey-note-bad;
     in property <bool> at-sign-in;
-    in property <string> last-checked;
     in property <string> version;
     in property <bool> snap;
     // 0 system, 1 light, 2 dark
@@ -265,7 +274,9 @@ export component PanelWindow inherits Window {
     callback export-file();
     callback import-file();
     callback toggle-snap();
-    callback suggest();
+    callback choose-tv(int);
+    callback open-companion-page();
+    callback feedback();
     callback close-panel();
     callback exit();
 
@@ -363,37 +374,31 @@ export component PanelWindow inherits Window {
             y: 48px;
             width: max(150px, self.preferred-width);
             height: 142px;
-            text: root.known ? "" + root.level : "–";
+            text: root.known ? "" + root.level : "~~";
             font-family: "Archivo SemiCondensed";
             font-size: 144px;
             font-weight: 600;
             letter-spacing: -5px;
             vertical-alignment: center;
-            color: root.failed || root.offline ? Look.mute : Look.ink;
+            color: root.failed || !root.known ? Look.mute : Look.ink;
         }
 
-        Label {
-            x: number.x + number.width + 22px;
-            y: 122px;
-            height: 27px;
-            text: "OLED brightness";
-            font-size: 20px;
-            font-weight: 600;
-        }
-
+        // One line beside the number: the heading, a problem, or Reconnect.
         say := Label {
             x: number.x + number.width + 22px;
-            y: 150px;
-            height: 30px;
-            text: root.status;
-            color: root.failed ? Look.bad : Look.mute;
+            y: 149px;
+            height: 32px;
+            text: root.offline ? "" : root.failed ? root.status : "Brightness";
+            font-size: 20px;
+            font-weight: 600;
+            color: root.failed ? Look.bad : Look.ink;
             accessible-role: text;
-            accessible-label: root.status;
+            accessible-label: self.text;
             accessible-live-region: polite;
         }
 
         if root.failed: Action {
-            x: say.x + say.width + 10px;
+            x: say.x + say.width + 14px;
             y: 149px;
             width: 72px;
             text: "Retry";
@@ -404,7 +409,7 @@ export component PanelWindow inherits Window {
         }
 
         if root.offline: Action {
-            x: say.x + say.width + 10px;
+            x: say.x;
             y: 149px;
             text: "Reconnect";
             outlined: true;
@@ -554,7 +559,7 @@ export component PanelWindow inherits Window {
 
                 Row {
                     label: "Exit LGKeys";
-                    hint: "Hotkeys stop. Closing keeps them on.";
+                    hint: "Turns off hotkeys";
 
                     Action {
                         text: "Exit";
@@ -583,7 +588,13 @@ export component PanelWindow inherits Window {
                 Row {
                     label: "Based on";
                     hint: "By Jörgen Persson";
-                    value: "LGTV Companion";
+
+                    Link {
+                        text: "LGTV Companion";
+                        clicked => {
+                            root.open-companion-page();
+                        }
+                    }
                 }
 
                 Row {
@@ -608,18 +619,23 @@ export component PanelWindow inherits Window {
                 }
 
                 Row {
+                    label: "Name";
+                    value: root.tv-name;
+                }
+
+                Row {
                     label: "Model";
                     value: root.model;
                 }
 
                 Row {
-                    label: "Paired through";
-                    value: "LGTV Companion";
+                    label: "IP address";
+                    value: root.ip;
                 }
 
                 Row {
-                    label: "Last checked";
-                    value: root.last-checked;
+                    label: "MAC address";
+                    value: root.mac;
                 }
             }
 
@@ -634,26 +650,37 @@ export component PanelWindow inherits Window {
                 }
 
                 Row {
-                    label: "Stop controlling the TV";
-                    hint: "Hotkeys pause too.";
+                    label: "Switch TV";
 
-                    Action {
-                        text: "Disconnect";
-                        enabled: !root.offline;
-                        clicked => {
-                            root.disconnect();
+                    Dropdown {
+                        label: "Switch TV";
+                        options: root.tvs;
+                        current: root.tv;
+                        chosen(i) => {
+                            root.choose-tv(i);
                         }
                     }
                 }
 
                 Row {
-                    label: "Start a new connection";
-                    hint: "Try this if the brightness looks wrong.";
+                    HorizontalLayout {
+                        spacing: 8px;
 
-                    Action {
-                        text: "Reconnect";
-                        clicked => {
-                            root.reconnect();
+                        Action {
+                            text: "Add TV";
+                            // Not connected until pairing is settled.
+                            enabled: false;
+                        }
+
+                        Action {
+                            text: root.offline ? "Reconnect" : "Disconnect";
+                            clicked => {
+                                if (root.offline) {
+                                    root.reconnect();
+                                } else {
+                                    root.disconnect();
+                                }
+                            }
                         }
                     }
                 }
@@ -713,7 +740,7 @@ export component PanelWindow inherits Window {
                 alignment: start;
 
                 Heading {
-                    text: "Planned, not working yet";
+                    text: "On the horizon…";
                 }
 
                 Row {
@@ -737,26 +764,12 @@ export component PanelWindow inherits Window {
                 }
             }
 
-            VerticalLayout {
-                x: 462px;
+            Action {
+                x: parent.width - 28px - self.width;
                 y: 18px;
-                width: 390px;
-                alignment: start;
-
-                Heading {
-                    text: "Help shape it";
-                }
-
-                Row {
-                    label: "Suggest a feature";
-                    hint: "Or a good way to build one of these.";
-
-                    Action {
-                        text: "Open GitHub";
-                        clicked => {
-                            root.suggest();
-                        }
-                    }
+                text: "Feedback";
+                clicked => {
+                    root.feedback();
                 }
             }
         }

@@ -40,17 +40,20 @@ jobs:
             @("exit $code, $([int]((Get-Date) - $t).TotalSeconds) s") + @($keep | Select-Object -Last 220) | Set-Content "ci-out/$name.txt"
           }
           Step fmt @('fmt', '--all')
-          git diff -- '*.rs' | Set-Content ci-out/fmt.diff
+          git diff -- 'src/*.rs' | Set-Content ci-out/fmt.diff
           Step clippy @('clippy', '--all-targets', '--', '-D', 'warnings')
           Step test @('test')
           Step build @('build', '--release')
           exit 0
       - name: Run it
         shell: powershell
-        timeout-minutes: 5
+        timeout-minutes: 8
         continue-on-error: true
         run: |
-          if (Test-Path .github/preview.ps1) { ./.github/preview.ps1 *>&1 | Out-String -Width 200 | Set-Content ci-out/run.txt }
+          # A separate process, so a stuck step still leaves its output behind.
+          $r = Start-Process powershell '-NoProfile -ExecutionPolicy Bypass -File .github/preview.ps1' -PassThru -NoNewWindow -RedirectStandardOutput ci-out/run.txt -RedirectStandardError ci-out/run-errors.txt
+          $null = $r.Handle
+          if (-not $r.WaitForExit(360000)) { Get-Process LGKeys -ErrorAction SilentlyContinue | Stop-Process -Force; taskkill /F /T /PID $r.Id; Add-Content ci-out/run-errors.txt 'STUCK: stopped after 6 minutes' }
       - name: Package
         shell: powershell
         continue-on-error: true
