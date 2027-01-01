@@ -1,0 +1,311 @@
+// Settings > Hotkeys: pick a hotkey, then change its brightness or keys.
+import { Look, Label, Press, Action, Heading, Row } from "./parts.slint";
+
+export struct HotkeyView {
+    // The level to set, or how far to move.
+    amount: int,
+    // 0 sets a level, -1 goes down and 1 goes up.
+    direction: int,
+    // The keys on two lines for a shade, and on one.
+    top: string,
+    bottom: string,
+    keys: string,
+    free: bool,
+    amount-changed: bool,
+    keys-changed: bool,
+}
+
+component Pick inherits Press {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> on;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        background: root.on ? Look.ink : root.hover ? Look.line : Look.soft;
+    }
+
+    Label {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: 15px;
+        font-weight: root.on ? 600 : 400;
+        horizontal-alignment: center;
+        color: root.on ? Look.bg : Look.ink;
+    }
+}
+
+component Nudge inherits Press {
+    in property <string> text;
+    in property <string> label;
+    width: 40px;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Rectangle {
+        border-radius: 3px;
+        background: root.hover && root.enabled ? Look.line : Look.soft;
+    }
+
+    Label {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: 20px;
+        horizontal-alignment: center;
+        color: root.enabled ? Look.ink : Look.mute;
+    }
+}
+
+// A number to type, with buttons that move it by 5.
+component Amount {
+    in property <int> value;
+    in property <int> minimum;
+    // Changes with the hotkey, so half-typed text does not carry over.
+    in property <int> owner;
+    in property <string> label;
+    callback change(int);
+    width: 140px;
+    height: 32px;
+
+    function show() {
+        input.text = root.value;
+    }
+
+    changed value => {
+        root.show();
+    }
+    changed owner => {
+        root.show();
+    }
+    init => {
+        root.show();
+    }
+
+    Nudge {
+        x: 0;
+        text: "−";
+        label: "Lower by 5";
+        enabled: root.value > root.minimum;
+        clicked => {
+            root.change(max(root.value - 5, root.minimum));
+        }
+    }
+
+    Rectangle {
+        x: 44px;
+        width: 52px;
+        border-radius: 3px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Look.ink : Look.control;
+
+        input := TextInput {
+            width: 100%;
+            height: 100%;
+            color: Look.ink;
+            selection-background-color: Look.ink;
+            selection-foreground-color: Look.bg;
+            font-size: 16px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            input-type: number;
+            single-line: true;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accessible-value: self.text;
+            edited => {
+                if (self.text.is-float() && self.text.to-float() >= root.minimum && self.text.to-float() <= 100) {
+                    root.change(round(self.text.to-float()));
+                }
+            }
+            accepted => {
+                root.show();
+            }
+            changed has-focus => {
+                if (self.has-focus) {
+                    self.select-all();
+                } else {
+                    root.show();
+                }
+            }
+        }
+    }
+
+    Nudge {
+        x: 100px;
+        text: "+";
+        label: "Raise by 5";
+        enabled: root.value < 100;
+        clicked => {
+            root.change(min(root.value + 5, 100));
+        }
+    }
+}
+
+export component HotkeysTab {
+    in property <[HotkeyView]> hotkeys;
+    in property <int> selected;
+    in property <bool> capturing;
+    in property <string> note;
+    in property <bool> note-bad;
+    property <HotkeyView> current: root.hotkeys[root.selected];
+
+    callback select(int);
+    callback change-amount(int);
+    callback capture();
+    callback reset-amount();
+    callback reset-keys();
+    callback reset-all();
+    callback export-file();
+    callback import-file();
+
+    for hotkey[i] in root.hotkeys: Pick {
+        property <length> column: (root.width - (root.hotkeys.length - 1) * 6px) / root.hotkeys.length;
+        x: i * (self.column + 6px);
+        y: 0;
+        width: self.column;
+        text: hotkey.direction < 0 ? "Down" : hotkey.direction > 0 ? "Up" : hotkey.amount;
+        label: (hotkey.direction < 0 ? "Brightness down" : hotkey.direction > 0 ? "Brightness up" : "Brightness " + hotkey.amount) + ", " + hotkey.keys;
+        on: i == root.selected;
+        clicked => {
+            root.select(i);
+        }
+    }
+
+    VerticalLayout {
+        x: 0;
+        y: 42px;
+        width: 424px;
+        alignment: start;
+
+        Heading {
+            text: root.current.direction < 0 ? "Brightness down" : root.current.direction > 0 ? "Brightness up" : "Hotkey for " + root.current.amount;
+        }
+
+        Row {
+            label: root.current.direction == 0 ? "Brightness" : "Change by";
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Amount {
+                    value: root.current.amount;
+                    minimum: root.current.direction == 0 ? 0 : 1;
+                    owner: root.selected;
+                    label: root.current.direction == 0 ? "Brightness" : "Change by";
+                    change(amount) => {
+                        root.change-amount(amount);
+                    }
+                }
+
+                Action {
+                    text: "Reset";
+                    accessible-label: "Reset brightness";
+                    enabled: root.current.amount-changed;
+                    clicked => {
+                        root.reset-amount();
+                    }
+                }
+            }
+        }
+
+        Row {
+            label: "Keys";
+            hint: root.capturing ? "Press them now" : root.current.keys;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Action {
+                    text: root.capturing ? "Cancel" : "Change";
+                    accessible-label: root.capturing ? "Cancel" : "Change keys";
+                    open: root.capturing;
+                    clicked => {
+                        root.capture();
+                    }
+                }
+
+                Action {
+                    text: "Reset";
+                    accessible-label: "Reset keys";
+                    enabled: root.current.keys-changed;
+                    clicked => {
+                        root.reset-keys();
+                    }
+                }
+            }
+        }
+
+        Label {
+            height: 40px;
+            text: root.note != "" ? root.note : root.current.free || root.capturing ? "" : "Another app is using these keys.";
+            font-size: 14px;
+            color: root.note != "" && !root.note-bad ? Look.mute : Look.bad;
+            accessible-role: text;
+            accessible-label: self.text;
+            accessible-live-region: polite;
+        }
+    }
+
+    VerticalLayout {
+        x: 462px;
+        y: 42px;
+        width: root.width - 462px;
+        alignment: start;
+
+        Heading {
+            text: "All settings";
+        }
+
+        Row {
+            label: "Save to a file";
+            hint: "Hotkeys and appearance";
+
+            Action {
+                text: "Export";
+                clicked => {
+                    root.export-file();
+                }
+            }
+        }
+
+        Row {
+            label: "Load from a file";
+            hint: "Replaces what you have";
+
+            Action {
+                text: "Import";
+                clicked => {
+                    root.import-file();
+                }
+            }
+        }
+
+        Row {
+            label: "Default hotkeys";
+            hint: "Brightness and keys";
+
+            Action {
+                text: "Reset all";
+                clicked => {
+                    root.reset-all();
+                }
+            }
+        }
+    }
+}

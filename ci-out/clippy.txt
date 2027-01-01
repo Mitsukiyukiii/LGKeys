@@ -1,2 +1,0 @@
-exit 0, 9 s
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.72s

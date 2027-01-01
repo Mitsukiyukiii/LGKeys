@@ -25,8 +25,9 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
-use ui::{Look, PanelWindow};
+use ui::{HotkeyView, Look, PanelWindow};
 
+mod keys;
 mod logo;
 mod package;
 #[cfg(test)]
@@ -42,7 +43,7 @@ const SHOW: u32 = WM_APP + 2;
 const RESULT: u32 = WM_APP + 3;
 // Posted by packaging/installer.iss. WM_CLOSE only hides the panel.
 const QUIT: u32 = WM_APP + 5;
-const BASE: usize = 0x4700;
+
 const COMMIT: usize = 1;
 const FRONT: usize = 2;
 // These match ui/panel.slint.
@@ -56,7 +57,7 @@ struct App {
     icon: Cell<HICON>,
     taskbar_created: u32,
     has_icon: Cell<bool>,
-    keys: Vec<usize>,
+    keys: keys::Keys,
     panel: RefCell<Panel>,
     tx: mpsc::Sender<Request>,
     events: mpsc::Receiver<Event>,
@@ -331,7 +332,10 @@ impl App {
     unsafe fn message(&self, msg: u32, wp: usize, lp: isize) -> isize {
         let h = self.hwnd;
         match msg {
-            WM_HOTKEY if self.keys.contains(&wp) => self.send(Some(value(wp - BASE))),
+            WM_HOTKEY => self.hotkey(wp),
+            keys::CAUGHT => self.key_caught(wp, lp),
+            keys::DIALOG => self.dialog(wp),
+            WM_TIMER if wp == keys::CAPTURE => self.watch_capture(),
             WM_TIMER if wp == COMMIT => self.commit(),
             WM_TIMER if wp == FRONT => self.bring_to_front(),
             RESULT => {
@@ -356,6 +360,9 @@ impl App {
                                 }
                                 self.sync();
                                 self.update_tray();
+                                if self.panel.borrow().status == Status::Preview {
+                                    self.pause_then_commit();
+                                }
                             }
                         }
                     }
@@ -386,9 +393,7 @@ impl App {
             WM_CLOSE => self.hide(),
             WM_DESTROY => {
                 self.notify(NIM_DELETE);
-                for &id in &self.keys {
-                    UnregisterHotKey(h, id as i32);
-                }
+                self.release_keys();
                 DestroyIcon(self.icon.get());
                 let _ = slint::quit_event_loop();
             }
@@ -398,6 +403,7 @@ impl App {
     }
 
     fn connect(&'static self) {
+        self.connect_keys();
         let ui = &self.ui;
         unsafe {
             ui.on_commit(|| self.commit());
@@ -497,19 +503,7 @@ pub fn run() -> Result<(), String> {
             return Err("Could not start LGKeys.".into());
         }
         let ui = PanelWindow::new().map_err(|e| format!("Could not create the window: {e}"))?;
-        let keys: Vec<_> = KEYS
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &key)| {
-                let id = BASE + i;
-                (RegisterHotKey(hwnd, id as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key) != 0)
-                    .then_some(id)
-            })
-            .collect();
-        let free: Vec<bool> = (0..KEYS.len())
-            .map(|i| keys.contains(&(BASE + i)))
-            .collect();
-        ui.set_free(ModelRc::new(VecModel::from(free)));
+
         ui.set_app_icon(picture(64, &logo::tile(64)));
         ui.set_name("LG TV".into());
         ui.set_model("Not known yet".into());
@@ -534,7 +528,7 @@ pub fn run() -> Result<(), String> {
             icon: Cell::new(icon),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             has_icon: Cell::new(false),
-            keys,
+            keys: keys::Keys::new(),
             panel: RefCell::new(Panel::new()),
             tx,
             events,
@@ -543,11 +537,12 @@ pub fn run() -> Result<(), String> {
         }));
         APP.with(|slot| slot.set(Some(a)));
         a.connect();
+        a.hold_keys();
         a.restyle();
         a.sync();
         a.has_icon.set(a.notify(NIM_ADD));
         let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
-        if !quiet || !a.has_icon.get() || a.keys.len() != KEYS.len() {
+        if !quiet || !a.has_icon.get() || !a.keys.all_free() {
             a.open();
         }
         slint::run_event_loop_until_quit().map_err(|e| format!("The LGKeys window stopped: {e}"))

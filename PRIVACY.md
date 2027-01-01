@@ -10,7 +10,7 @@ LGKeys works on your home network:
 - It sends brightness requests to your TV and reads back the brightness level and TV model.
 - If your TV's network address changes, LGKeys looks for it on your local network. After confirming that it is the same TV, it updates that address in LGTV Companion's settings.
 
-Drag timings from **Profile next drag** stay in memory and are discarded when LGKeys closes. If you turn on **Start at sign-in**, Windows stores that choice.
+Drag timings from **Profile next drag** stay in memory and are discarded when LGKeys closes. If you turn on **Start at sign-in**, Windows stores that choice. Your hotkeys and appearance are saved on your PC. **Export** writes those two to a file you choose, and nothing about your TV.
 
 LGTV Companion and your LG TV are separate products with their own privacy practices. The Microsoft Store may collect information about downloads under Microsoft's privacy policy.
 

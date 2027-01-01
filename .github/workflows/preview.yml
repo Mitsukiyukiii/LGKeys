@@ -3,12 +3,12 @@
 name: Slint preview
 on:
   push:
-    branches: [claude/project-thread-jylnaz]
+    branches: [claude/project-thread-m9rsap]
     paths-ignore: ["ci-out/**"]
 permissions:
   contents: write
 concurrency:
-  group: slint-preview
+  group: slint-preview-hotkeys
   cancel-in-progress: true
 env:
   RUSTFLAGS: -C target-feature=+crt-static

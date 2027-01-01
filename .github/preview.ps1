@@ -86,3 +86,41 @@ Press 'Settings'; Shot 'real-restarted-light'
 Press 'Dark'; "dark saved: $((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)"; Shot 'real-dark'
 Press 'System'; "system saved as: [$((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)]"; Shot 'real-system'
 Stop-Process -Id $p.Id
+
+# Hotkeys: change, refuse, cancel, save, export, import, reset.
+'--- hotkeys'
+Remove-Item HKCU:\Software\LGKeys -Recurse -ErrorAction SilentlyContinue
+$p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
+$byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
+function Keys($keys, $wait = 1) { [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep $wait }
+function Saved($what) {
+    $text = (Get-ItemProperty HKCU:\Software\LGKeys -ErrorAction SilentlyContinue).Hotkeys
+    if (-not $text) { return "${what}: nothing saved" }
+    "${what}: " + ((($text | ConvertFrom-Json).profiles[0].hotkeys | ForEach-Object { "$($_.set)$(if ($_.lower) { "-$($_.lower)" })$(if ($_.raise) { "+$($_.raise)" })=$($_.keys)" }) -join ' ')
+}
+function Notes {
+    $w = $root.FindFirst('Children', $byPid)
+    'text: ' + (($w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'hotkey|key|used|settings|file|import|export|Add' } | ForEach-Object { $_.Current.Name } | Select-Object -Unique) -join ' | ')
+}
+Press 'Settings'; Press 'Hotkeys'; Shot 'hk-start'; Tree 'hotkeys'
+Press 'Brightness 30, Ctrl Alt 3'; Press 'Raise by 5'; Saved 'amount 35'
+Press 'Change keys'; Shot 'hk-listening'; Keys 'a'; Notes; Keys '^c'; Notes
+Keys '^%k'; Saved 'keys K'; Shot 'hk-changed'
+Press 'Change keys'; Keys '^%4'; Notes; Shot 'hk-taken'; Saved 'after a taken key'
+Press 'Change keys'; Keys '{ESC}'; "still open after Esc: $($null -ne $root.FindFirst('Children', $byPid))"
+Press 'Change keys'; Press 'App'; Start-Sleep 1; Shot 'hk-left-tab'; Press 'Hotkeys'
+Keys '^%k' 0; Start-Sleep -Milliseconds 100; Shot 'hk-used'
+Press 'Brightness up, Ctrl Alt +'; Press 'Change keys'; Keys '{F15}'; Saved 'up F15'; Shot 'hk-up'
+$file = Join-Path $env:TEMP 'lgkeys-export.json'; Remove-Item $file -ErrorAction SilentlyContinue
+Press 'Export'; Start-Sleep 3; Shot 'hk-export'; Keys "$($file -replace '([~+^%(){}\[\]])', '{$1}'){ENTER}" 3
+"exported: $(Test-Path $file)"; Get-Content $file -ErrorAction SilentlyContinue
+Press 'Reset all'; Start-Sleep 1; Shot 'hk-reset'; Keys '{ENTER}'; Saved 'reset'
+Press 'Import'; Start-Sleep 3; Keys "$($file -replace '([~+^%(){}\[\]])', '{$1}'){ENTER}" 3; Saved 'imported'; Shot 'hk-imported'
+'{"app":"Other"}' | Set-Content $file
+Press 'Import'; Start-Sleep 3; Keys "$($file -replace '([~+^%(){}\[\]])', '{$1}'){ENTER}" 3; Saved 'after a bad file'; Notes; Shot 'hk-bad-file'
+Press 'App'; Press 'Exit'; Start-Sleep 2; "exited: $($p.HasExited)"
+if (-not $p.HasExited) { Stop-Process -Id $p.Id }
+$p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
+$byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
+Shot 'hk-restarted'; Press 'Settings'; Press 'Hotkeys'; Press 'Reset brightness'; Saved 'restarted'
+Stop-Process -Id $p.Id
