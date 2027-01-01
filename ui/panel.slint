@@ -251,7 +251,6 @@ export component PanelWindow inherits Window {
     callback toggle-sign-in();
     callback choose-appearance(int);
     callback toggle-snap();
-    callback add-tv();
     callback choose-tv(int);
     callback open-companion-page();
     callback feedback();
@@ -648,9 +647,8 @@ export component PanelWindow inherits Window {
 
                         Action {
                             text: "Add TV";
-                            clicked => {
-                                root.add-tv();
-                            }
+                            // Not connected until pairing is settled.
+                            enabled: false;
                         }
 
                         Action {

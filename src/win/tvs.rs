@@ -44,19 +44,3 @@ pub(super) fn active() -> String {
 }
 
 pub(super) fn choose(_id: &str) {}
-
-// Companion finds and pairs TVs. Its window opens on the device list.
-pub(super) unsafe fn add() {
-    let exe = PathBuf::from(env::var_os("ProgramFiles").unwrap_or_default())
-        .join("LGTV Companion")
-        .join("LGTV Companion.exe");
-    let path = wide(&exe.to_string_lossy());
-    ShellExecuteW(
-        null_mut(),
-        w!("open"),
-        path.as_ptr(),
-        null(),
-        null(),
-        SW_SHOWNORMAL,
-    );
-}

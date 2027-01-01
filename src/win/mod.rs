@@ -449,7 +449,6 @@ impl App {
             ui.on_open_companion_page(|| {
                 browse(w!("https://github.com/JPersson77/LGTVCompanion"));
             });
-            ui.on_add_tv(|| tvs::add());
             ui.on_choose_tv(|i| self.choose_tv(i));
             ui.on_feedback(|| {
                 browse(w!("https://github.com/Mitsukiyukiii/LGKeys/issues"));
