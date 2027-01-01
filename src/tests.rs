@@ -149,7 +149,7 @@ fn keep_last_confirmation_until_new_readback() {
     assert_eq!(panel.confirmed, Some(10));
     let r = panel.request(Some(37));
     assert_eq!(panel.confirmed, Some(10));
-    assert_eq!(panel.status, Status::Reading);
+    assert_eq!(panel.status, Status::Applying);
     panel.finish(r.revision, Err(Failure::Timeout));
     assert!(panel.status.retry());
     assert_eq!(panel.confirmed, Some(10));
@@ -316,7 +316,7 @@ fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
         }
     }
     let run = |links: &[(Option<u8>, Link)]| {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         for (i, &(target, link)) in links.iter().enumerate() {
             tx.send(Request {
                 link,

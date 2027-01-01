@@ -422,6 +422,10 @@ impl App {
                 });
                 self.restyle();
             });
+            ui.on_toggle_snap(|| {
+                settings::set_snap(!settings::snap());
+                self.ui.set_snap(settings::snap());
+            });
             ui.on_suggest(|| {
                 ShellExecuteW(
                     null_mut(),
@@ -539,6 +543,7 @@ pub fn run() -> Result<(), String> {
         a.connect();
         a.hold_keys();
         a.restyle();
+        a.ui.set_snap(settings::snap());
         a.sync();
         a.has_icon.set(a.notify(NIM_ADD));
         let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();

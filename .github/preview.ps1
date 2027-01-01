@@ -77,13 +77,13 @@ Memory 'hidden again'
 $before = $p.TotalProcessorTime.TotalSeconds; Start-Sleep 10; $p.Refresh()
 "cpu over 10 s hidden: $([math]::Round($p.TotalProcessorTime.TotalSeconds - $before, 3)) s"
 Start-Process $exe.FullName -Wait; Start-Sleep 2; Shot 'real-reopened'
-Press 'Settings'; Press 'Exit'; Start-Sleep 2
+Press 'Settings'; Press 'App'; Press 'Exit'; Start-Sleep 2
 "exited: $($p.HasExited) code $($p.ExitCode)"
 if (-not $p.HasExited) { Stop-Process -Id $p.Id }
 $p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
 $byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
 Press 'Settings'; Shot 'real-restarted-light'
-Press 'Dark'; "dark saved: $((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)"; Shot 'real-dark'
+Press 'Snap slider to 10s'; "snap saved: $((Get-ItemProperty HKCU:\Software\LGKeys).SnapSlider)"; Press 'Dark'; "dark saved: $((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)"; Shot 'real-dark'
 Press 'System'; "system saved as: [$((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)]"; Shot 'real-system'
 Stop-Process -Id $p.Id
 

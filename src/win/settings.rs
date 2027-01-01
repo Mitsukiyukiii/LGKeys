@@ -1,4 +1,4 @@
-//! Per-user choices: start at sign-in and appearance.
+//! Per-user choices: start at sign-in, appearance and the slider.
 use super::*;
 use std::os::windows::ffi::OsStrExt;
 
@@ -6,6 +6,7 @@ const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NAME: PCWSTR = w!("LGKeys");
 const OWN: PCWSTR = w!("Software\\LGKeys");
 const LIGHT: PCWSTR = w!("LightAppearance");
+const SNAP: PCWSTR = w!("SnapSlider");
 const WINDOWS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
 unsafe fn flag(key: PCWSTR, name: PCWSTR) -> Option<bool> {
@@ -38,6 +39,26 @@ pub(super) unsafe fn appearance() -> Appearance {
     }
 }
 
+unsafe fn set_flag(name: PCWSTR, on: bool) {
+    let value = u32::from(on);
+    RegSetKeyValueW(
+        HKEY_CURRENT_USER,
+        OWN,
+        name,
+        REG_DWORD,
+        (&value as *const u32).cast(),
+        size_of::<u32>() as u32,
+    );
+}
+
+pub(super) unsafe fn snap() -> bool {
+    flag(OWN, SNAP).unwrap_or(false)
+}
+
+pub(super) unsafe fn set_snap(on: bool) {
+    set_flag(SNAP, on);
+}
+
 // What the window shows now.
 pub(super) unsafe fn light() -> bool {
     match appearance() {
@@ -49,17 +70,9 @@ pub(super) unsafe fn light() -> bool {
 pub(super) unsafe fn set_appearance(choice: Appearance) {
     if choice == Appearance::System {
         RegDeleteKeyValueW(HKEY_CURRENT_USER, OWN, LIGHT);
-        return;
+    } else {
+        set_flag(LIGHT, choice == Appearance::Light);
     }
-    let value = u32::from(choice == Appearance::Light);
-    RegSetKeyValueW(
-        HKEY_CURRENT_USER,
-        OWN,
-        LIGHT,
-        REG_DWORD,
-        (&value as *const u32).cast(),
-        size_of::<u32>() as u32,
-    );
 }
 
 pub(super) unsafe fn light_taskbar() -> bool {

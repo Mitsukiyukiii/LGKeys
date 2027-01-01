@@ -68,9 +68,10 @@ component Shade inherits Press {
     }
 }
 
-// Drags stop at every 10, in line with the shades. Shift, or the arrow keys, move by 1.
+// Drags move by 1, or by 10 with snap on. Holding Shift does the opposite.
 component Dimmer {
     in property <bool> enabled: true;
+    in property <bool> snap;
     in property <int> level;
     in property <bool> known;
     callback nudge(int);
@@ -83,6 +84,7 @@ component Dimmer {
     property <bool> held;
     property <bool> sliding;
     property <length> down-at;
+    property <length> grip;
     property <int> sent;
     forward-focus: keys;
     accessible-role: slider;
@@ -104,8 +106,8 @@ component Dimmer {
         }
     }
 
-    pure function at(position: length, fine: bool) -> int {
-        return fine ? round(clamp((position - root.start) / root.span, 0, 1) * 100) : round(clamp((position - root.start) / root.span, 0, 1) * 10) * 10;
+    pure function at(position: length, step: int) -> int {
+        return round(clamp((position - root.start) / root.span, 0, 1) * 100 / step) * step;
     }
 
     function slide(to: int) {
@@ -198,15 +200,16 @@ component Dimmer {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 root.held = true;
                 root.down-at = self.mouse-x;
-                // Picking up the handle does not move it.
+                // Picking up the handle does not move it, even off center.
                 root.sliding = !root.known || abs((self.mouse-x - root.thumb) / 1px) > 14;
+                root.grip = root.sliding ? 0px : root.thumb - self.mouse-x;
                 root.sent = root.sliding ? -1 : root.level;
             }
             if (root.held && !root.sliding) {
-                root.sliding = abs((self.mouse-x - root.down-at) / 1px) > 4;
+                root.sliding = abs((self.mouse-x - root.down-at) / 1px) > 2;
             }
             if (root.held && root.sliding && event.kind != PointerEventKind.cancel) {
-                root.slide(root.at(self.mouse-x, event.modifiers.shift));
+                root.slide(root.at(self.mouse-x + root.grip, root.snap != event.modifiers.shift ? 10 : 1));
             }
             if (root.held && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
                 root.held = false;
@@ -237,6 +240,7 @@ export component PanelWindow inherits Window {
     in property <bool> at-sign-in;
     in property <string> last-checked;
     in property <string> version;
+    in property <bool> snap;
     // 0 system, 1 light, 2 dark
     in property <int> appearance;
     // 0 closed, 1 Settings, 2 Advanced
@@ -260,6 +264,7 @@ export component PanelWindow inherits Window {
     callback reset-hotkeys();
     callback export-file();
     callback import-file();
+    callback toggle-snap();
     callback suggest();
     callback close-panel();
     callback exit();
@@ -415,6 +420,7 @@ export component PanelWindow inherits Window {
             height: 44px;
             level: root.level;
             known: root.known;
+            snap: root.snap;
             enabled: !root.offline;
             opacity: root.offline ? 0.4 : 1;
             nudge(level) => {
@@ -530,6 +536,18 @@ export component PanelWindow inherits Window {
                                     root.choose-appearance(i);
                                 }
                             }
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Snap slider to 10s";
+
+                    Toggle {
+                        label: "Snap slider to 10s";
+                        on: root.snap;
+                        clicked => {
+                            root.toggle-snap();
                         }
                     }
                 }
