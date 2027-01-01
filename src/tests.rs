@@ -316,7 +316,7 @@ fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
         }
     }
     let run = |links: &[(Option<u8>, Link)]| {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         for (i, &(target, link)) in links.iter().enumerate() {
             tx.send(Request {
                 link,
