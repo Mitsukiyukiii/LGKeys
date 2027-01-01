@@ -45,7 +45,7 @@ Today LGKeys only controls OLED brightness and shows the TV model.
 ## Calibration, much later
 
 - [ ] Guided calibration by eye with test patterns
-- [ ] Automatic color calibration with a calibrated USB colorimeter. This would be a large project, and writing bad calibration data could damage a TV. An ordinary webcam is probably not accurate enough.
+- [ ] Automatic color calibration with a calibrated USB colorimeter, as its own guided step-by-step process. This would be a large project, and writing bad calibration data could damage a TV. An ordinary webcam is probably not accurate enough.
 
 ## Risky and undecided
 
