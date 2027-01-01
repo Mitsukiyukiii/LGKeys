@@ -127,7 +127,7 @@ impl App {
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
-        ui.set_busy(p.status.busy());
+        ui.set_offline(p.status == Status::Disconnected);
     }
 
     unsafe fn update_tray(&self) {
@@ -136,9 +136,35 @@ impl App {
         }
     }
 
+    fn offline(&self) -> bool {
+        self.panel.borrow().status == Status::Disconnected
+    }
+
     unsafe fn send(&self, target: Option<u8>) {
+        if self.offline() {
+            // Show why the shortcut did nothing.
+            return self.open();
+        }
         KillTimer(self.hwnd, COMMIT);
         let r = self.panel.borrow_mut().request(target);
+        self.queue(r);
+    }
+
+    unsafe fn disconnect(&self) {
+        KillTimer(self.hwnd, COMMIT);
+        let r = self.panel.borrow_mut().disconnect();
+        self.queue(r);
+        self.update_tray();
+    }
+
+    unsafe fn reconnect(&self) {
+        KillTimer(self.hwnd, COMMIT);
+        let r = self.panel.borrow_mut().reconnect();
+        self.queue(r);
+        self.update_tray();
+    }
+
+    unsafe fn queue(&self, r: Request) {
         if self.tx.send(r).is_err() {
             self.panel
                 .borrow_mut()
@@ -152,20 +178,19 @@ impl App {
         let status = self.panel.borrow().status;
         if !matches!(
             status,
-            Status::Applying | Status::Preview | Status::Verifying
+            Status::Applying | Status::Preview | Status::Verifying | Status::Disconnected
         ) {
             self.send(None);
         }
     }
 
-    fn preview(&self, level: i32) {
+    // Arrow keys and dragging send once they pause.
+    unsafe fn nudge(&self, level: i32) {
+        if self.offline() {
+            return self.open();
+        }
         self.panel.borrow_mut().preview(level.clamp(0, 100) as u8);
         self.sync();
-    }
-
-    // Arrow keys use a short debounce. Dragging waits for release.
-    unsafe fn nudge(&self, level: i32) {
-        self.preview(level);
         if SetTimer(self.hwnd, COMMIT, 140, None) == 0 {
             self.commit();
         }
@@ -199,6 +224,11 @@ impl App {
         self.ui.set_at_sign_in(settings::at_sign_in());
     }
 
+    unsafe fn restyle(&self) {
+        self.ui.set_appearance(settings::appearance() as i32);
+        self.look(settings::light());
+    }
+
     fn look(&self, light: bool) {
         self.ui.global::<Look>().set_light(light);
         let size = (22. * self.ui.window().scale_factor()).round() as u32;
@@ -224,7 +254,7 @@ impl App {
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
         let px = |v: i32| v * dpi as i32 / 96;
         let area = work_area(monitor);
-        let height = if self.ui.get_settings() {
+        let height = if self.ui.get_section() > 0 {
             SETTINGS_HEIGHT
         } else {
             HEIGHT
@@ -351,6 +381,7 @@ impl App {
                 let old = self.icon.replace(tray::icon());
                 self.update_tray();
                 DestroyIcon(old);
+                self.restyle();
             }
             WM_CLOSE => self.hide(),
             WM_DESTROY => {
@@ -369,16 +400,31 @@ impl App {
     fn connect(&'static self) {
         let ui = &self.ui;
         unsafe {
-            ui.on_preview(|level| self.preview(level));
+            ui.on_commit(|| self.commit());
             ui.on_nudge(|level| self.nudge(level));
             ui.on_apply(|level| self.send(Some(level.clamp(0, 100) as u8)));
             ui.on_retry(|| self.retry());
-            ui.on_check(|| self.refresh());
+            ui.on_disconnect(|| self.disconnect());
+            ui.on_reconnect(|| self.reconnect());
             ui.on_resized(|settings| self.resized(settings));
             ui.on_toggle_sign_in(|| self.toggle_sign_in());
-            ui.on_choose_light(|light| {
-                settings::set_light(light);
-                self.look(light);
+            ui.on_choose_appearance(|choice| {
+                settings::set_appearance(match choice {
+                    1 => settings::Appearance::Light,
+                    2 => settings::Appearance::Dark,
+                    _ => settings::Appearance::System,
+                });
+                self.restyle();
+            });
+            ui.on_suggest(|| {
+                ShellExecuteW(
+                    null_mut(),
+                    w!("open"),
+                    w!("https://github.com/Mitsukiyukiii/LGKeys/issues"),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
             });
             ui.on_close_panel(|| self.hide());
             ui.on_exit(|| {
@@ -497,7 +543,7 @@ pub fn run() -> Result<(), String> {
         }));
         APP.with(|slot| slot.set(Some(a)));
         a.connect();
-        a.look(settings::light());
+        a.restyle();
         a.sync();
         a.has_icon.set(a.notify(NIM_ADD));
         let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();

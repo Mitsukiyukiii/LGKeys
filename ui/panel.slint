@@ -1,4 +1,4 @@
-// The brightness window: a simple view, plus Settings underneath.
+// The brightness window: a simple view, plus Settings or Advanced underneath.
 import "./fonts/Archivo-Regular.ttf";
 import "./fonts/Archivo-SemiBold.ttf";
 import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
@@ -62,19 +62,25 @@ component Shade inherits Press {
     }
 }
 
+// Drags stop at every 10, in line with the shades. Shift, or the arrow keys, move by 1.
 component Dimmer {
+    in property <bool> enabled: true;
     in property <int> level;
     in property <bool> known;
-    callback preview(int);
-    callback commit(int);
     callback nudge(int);
+    callback commit();
     // Line the ends up with the middle of the first and last shade.
     property <length> start: (root.width - 60px) / 22;
     property <length> span: root.width - 2 * root.start;
     property <length> thumb: root.start + root.span * (root.known ? root.level : 0) / 100;
     property <bool> ring;
+    property <bool> held;
+    property <bool> sliding;
+    property <length> down-at;
+    property <int> sent;
     forward-focus: keys;
     accessible-role: slider;
+    accessible-enabled: root.enabled;
     accessible-label: "OLED brightness";
     accessible-value: root.known ? "" + root.level : "";
     accessible-value-minimum: 0;
@@ -92,8 +98,15 @@ component Dimmer {
         }
     }
 
-    pure function at(position: length) -> int {
-        return round(clamp((position - root.start) / root.span, 0, 1) * 100);
+    pure function at(position: length, fine: bool) -> int {
+        return fine ? round(clamp((position - root.start) / root.span, 0, 1) * 100) : round(clamp((position - root.start) / root.span, 0, 1) * 10) * 10;
+    }
+
+    function slide(to: int) {
+        if (to != root.sent) {
+            root.sent = to;
+            root.nudge(to);
+        }
     }
 
     function step(by: int) {
@@ -101,6 +114,7 @@ component Dimmer {
     }
 
     keys := FocusScope {
+        enabled: root.enabled;
         focus-on-click: false;
         focus-gained(reason) => {
             root.ring = reason == FocusReason.tab-navigation;
@@ -126,6 +140,14 @@ component Dimmer {
             }
             return accept;
         }
+    }
+
+    for i in 11: Rectangle {
+        x: root.start + root.span * i / 10 - 1px;
+        y: (parent.height - self.height) / 2;
+        width: 2px;
+        height: 12px;
+        background: Look.control;
     }
 
     Rectangle {
@@ -165,15 +187,25 @@ component Dimmer {
     }
 
     area := TouchArea {
+        enabled: root.enabled;
         pointer-event(event) => {
-            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
-                root.preview(root.at(self.mouse-x));
-            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
-                root.commit(root.at(self.mouse-x));
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.held = true;
+                root.down-at = self.mouse-x;
+                // Picking up the handle does not move it.
+                root.sliding = !root.known || abs((self.mouse-x - root.thumb) / 1px) > 14;
+                root.sent = root.sliding ? -1 : root.level;
             }
-        }
-        moved => {
-            root.preview(root.at(self.mouse-x));
+            if (root.held && !root.sliding) {
+                root.sliding = abs((self.mouse-x - root.down-at) / 1px) > 4;
+            }
+            if (root.held && root.sliding && event.kind != PointerEventKind.cancel) {
+                root.slide(root.at(self.mouse-x, event.modifiers.shift));
+            }
+            if (root.held && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+                root.held = false;
+                root.commit();
+            }
         }
     }
 }
@@ -186,24 +218,30 @@ export component PanelWindow inherits Window {
     in property <string> connection;
     in property <string> status;
     in property <bool> failed;
-    in property <bool> busy;
+    // Disconnected on purpose, unlike failed.
+    in property <bool> offline;
     in property <int> level;
     in property <bool> known;
     in property <[bool]> free;
     in property <bool> at-sign-in;
     in property <string> last-checked;
     in property <string> version;
-    in-out property <bool> settings;
+    // 0 system, 1 light, 2 dark
+    in property <int> appearance;
+    // 0 closed, 1 Settings, 2 Advanced
+    in-out property <int> section;
     in-out property <int> tab;
 
-    callback preview(int);
     callback nudge(int);
+    callback commit();
     callback apply(int);
     callback retry();
-    callback check();
+    callback disconnect();
+    callback reconnect();
     callback resized(bool);
     callback toggle-sign-in();
-    callback choose-light(bool);
+    callback choose-appearance(int);
+    callback suggest();
     callback close-panel();
     callback exit();
 
@@ -211,11 +249,23 @@ export component PanelWindow inherits Window {
     no-frame: true;
     icon: root.app-icon;
     width: 880px;
-    height: root.settings ? 650px : 358px;
+    height: root.section > 0 ? 650px : 358px;
     background: Look.bg;
     default-font-family: "Archivo";
     default-font-size: 16px;
     forward-focus: dimmer;
+
+    function toggle(section: int) {
+        if (root.section == section) {
+            root.section = 0;
+            root.resized(false);
+        } else if (root.section == 0) {
+            root.section = section;
+            root.resized(true);
+        } else {
+            root.section = section;
+        }
+    }
 
     FocusScope {
         focus-on-click: false;
@@ -295,7 +345,7 @@ export component PanelWindow inherits Window {
             font-weight: 600;
             letter-spacing: -5px;
             vertical-alignment: center;
-            color: root.failed ? Look.mute : Look.ink;
+            color: root.failed || root.offline ? Look.mute : Look.ink;
         }
 
         Label {
@@ -320,14 +370,22 @@ export component PanelWindow inherits Window {
 
         if root.failed: Action {
             x: say.x + say.width + 10px;
-            y: 151px;
-            width: 58px;
-            height: 28px;
+            y: 149px;
+            width: 72px;
             text: "Retry";
-            font-size: 14px;
             outlined: true;
             clicked => {
                 root.retry();
+            }
+        }
+
+        if root.offline: Action {
+            x: say.x + say.width + 10px;
+            y: 149px;
+            text: "Reconnect";
+            outlined: true;
+            clicked => {
+                root.reconnect();
             }
         }
 
@@ -338,14 +396,13 @@ export component PanelWindow inherits Window {
             height: 44px;
             level: root.level;
             known: root.known;
-            preview(level) => {
-                root.preview(level);
-            }
+            enabled: !root.offline;
+            opacity: root.offline ? 0.4 : 1;
             nudge(level) => {
                 root.nudge(level);
             }
-            commit(level) => {
-                root.apply(level);
+            commit => {
+                root.commit();
             }
         }
 
@@ -359,27 +416,41 @@ export component PanelWindow inherits Window {
             key: i == 0 ? "~" : "" + mod(i, 10);
             free: root.free[i];
             current: root.known && root.level == i * 10;
+            enabled: !root.offline;
+            opacity: root.offline ? 0.4 : 1;
             clicked => {
                 root.apply(i * 10);
             }
         }
 
-        // Tab order: brightness first, then Settings.
+        // Tab order: brightness first, then Settings and Advanced.
         Action {
-            x: parent.width - 28px - self.width;
-            y: 136px;
+            x: parent.width - 36px - 2 * self.width;
+            y: 149px;
             text: "Settings";
             outlined: true;
-            open: root.settings;
+            open: root.section == 1;
             accessible-checkable: true;
-            accessible-checked: root.settings;
+            accessible-checked: root.section == 1;
             clicked => {
-                root.settings = !root.settings;
-                root.resized(root.settings);
+                root.toggle(1);
             }
         }
 
-        if root.settings: Rectangle {
+        Action {
+            x: parent.width - 28px - self.width;
+            y: 149px;
+            text: "Advanced";
+            outlined: true;
+            open: root.section == 2;
+            accessible-checkable: true;
+            accessible-checked: root.section == 2;
+            clicked => {
+                root.toggle(2);
+            }
+        }
+
+        if root.section == 1: Rectangle {
             y: 358px;
             height: 292px;
 
@@ -430,20 +501,17 @@ export component PanelWindow inherits Window {
                 Row {
                     label: "Appearance";
 
-                    HorizontalLayout {
-                        Choice {
-                            text: "Dark";
-                            on: !Look.light;
-                            clicked => {
-                                root.choose-light(false);
-                            }
-                        }
+                    Rectangle {
+                        border-radius: 3px;
+                        background: Look.soft;
 
-                        Choice {
-                            text: "Light";
-                            on: Look.light;
-                            clicked => {
-                                root.choose-light(true);
+                        HorizontalLayout {
+                            for choice[i] in ["System", "Light", "Dark"]: Choice {
+                                text: choice;
+                                on: root.appearance == i;
+                                clicked => {
+                                    root.choose-appearance(i);
+                                }
                             }
                         }
                     }
@@ -516,13 +584,106 @@ export component PanelWindow inherits Window {
 
                 Row {
                     label: "Last checked";
-                    hint: root.last-checked;
+                    value: root.last-checked;
+                }
+            }
+
+            if root.tab == 1: VerticalLayout {
+                x: 462px;
+                y: 57px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "Connection";
+                }
+
+                Row {
+                    label: "Stop controlling the TV";
+                    hint: "Shortcuts pause too.";
 
                     Action {
-                        text: "Check now";
-                        enabled: !root.busy;
+                        text: "Disconnect";
+                        enabled: !root.offline;
                         clicked => {
-                            root.check();
+                            root.disconnect();
+                        }
+                    }
+                }
+
+                Row {
+                    label: "Start a new connection";
+                    hint: "Try this if the brightness looks wrong.";
+
+                    Action {
+                        text: "Reconnect";
+                        clicked => {
+                            root.reconnect();
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.section == 2: Rectangle {
+            y: 358px;
+            height: 292px;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Look.line;
+            }
+
+            VerticalLayout {
+                x: 28px;
+                y: 18px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "Planned, not working yet";
+                }
+
+                Row {
+                    label: "Picture";
+                    hint: "Picture modes, contrast, color and motion";
+                }
+
+                Row {
+                    label: "Gaming";
+                    hint: "Game Optimizer and black stabilizer";
+                }
+
+                Row {
+                    label: "Inputs and sound";
+                    hint: "HDMI inputs, volume and sound modes";
+                }
+
+                Row {
+                    label: "Profiles";
+                    hint: "Save a set of picture settings and switch to it";
+                }
+            }
+
+            VerticalLayout {
+                x: 462px;
+                y: 18px;
+                width: 390px;
+                alignment: start;
+
+                Heading {
+                    text: "Help shape it";
+                }
+
+                Row {
+                    label: "Suggest a feature";
+                    hint: "Or a good way to build one of these.";
+
+                    Action {
+                        text: "Open GitHub";
+                        clicked => {
+                            root.suggest();
                         }
                     }
                 }

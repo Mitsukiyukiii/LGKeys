@@ -63,6 +63,9 @@ Press 'Light'; Shot 'real-light'
 $run = { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).LGKeys }
 Press 'Start when I sign in'; "run key: $(& $run)"
 Press 'Start when I sign in'; "run key: $(& $run)"
+Press 'TV connection'; Shot 'real-tv'
+Press 'Disconnect'; Shot 'real-disconnected'; Press 'Reconnect'; Shot 'real-reconnecting'
+Press 'Advanced'; Shot 'real-advanced'; Press 'Settings'
 Press 'Settings'; Shot 'real-closed-settings'
 [Windows.Forms.SendKeys]::SendWait('{RIGHT}{RIGHT}'); Start-Sleep -Milliseconds 60; Shot 'real-arrow'
 [Windows.Forms.SendKeys]::SendWait('{TAB}{TAB}'); Start-Sleep 1; Shot 'real-tab'
@@ -77,3 +80,9 @@ Start-Process $exe.FullName -Wait; Start-Sleep 2; Shot 'real-reopened'
 Press 'Settings'; Press 'Exit'; Start-Sleep 2
 "exited: $($p.HasExited) code $($p.ExitCode)"
 if (-not $p.HasExited) { Stop-Process -Id $p.Id }
+$p = Start-Process $exe.FullName -PassThru; Start-Sleep 4
+$byPid = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $p.Id
+Press 'Settings'; Shot 'real-restarted-light'
+Press 'Dark'; "dark saved: $((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)"; Shot 'real-dark'
+Press 'System'; "system saved as: [$((Get-ItemProperty HKCU:\Software\LGKeys).LightAppearance)]"; Shot 'real-system'
+Stop-Process -Id $p.Id

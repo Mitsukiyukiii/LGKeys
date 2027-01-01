@@ -64,14 +64,14 @@ export component Press {
     }
 }
 
-// Every action button has the same width.
+// Every action button has the same size.
 export component Action inherits Press {
     in property <string> text;
     in property <bool> outlined;
     in property <bool> open;
     in property <length> font-size: 15px;
     width: 112px;
-    height: 44px;
+    height: 32px;
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
@@ -100,8 +100,8 @@ export component Action inherits Press {
 export component Toggle inherits Press {
     in property <string> label;
     in property <bool> on;
-    width: 52px;
-    height: 44px;
+    width: 40px;
+    height: 32px;
     // Slint 1.19 does not let screen readers focus the switch and radio roles.
     accessible-role: checkbox;
     accessible-label: root.label;
@@ -112,30 +112,29 @@ export component Toggle inherits Press {
     }
 
     Rectangle {
-        x: parent.width - self.width;
-        width: 44px;
-        height: 24px;
+        width: 40px;
+        height: 20px;
         border-radius: 3px;
         border-width: 1px;
         border-color: root.on ? Look.ink : Look.control;
         background: root.on ? Look.ink : transparent;
 
         Rectangle {
-            x: root.on ? 22px : 4px;
-            width: 18px;
-            height: 16px;
+            x: root.on ? 23px : 3px;
+            width: 14px;
+            height: 14px;
             border-radius: 2px;
             background: root.on ? Look.bg : Look.control;
         }
     }
 }
 
-// Short choices share one width too.
+// One of a few short choices, side by side on a shared background.
 export component Choice inherits Press {
     in property <string> text;
     in property <bool> on;
-    width: 70px;
-    height: 44px;
+    width: 72px;
+    height: 32px;
     accessible-role: button;
     accessible-label: root.text;
     accessible-checkable: true;
@@ -146,7 +145,7 @@ export component Choice inherits Press {
 
     Rectangle {
         border-radius: 3px;
-        background: root.on ? Look.ink : root.hover ? Look.line : Look.soft;
+        background: root.on ? Look.ink : root.hover ? Look.line : transparent;
     }
 
     Label {
@@ -224,6 +223,10 @@ export component Row inherits Rectangle {
             font-weight: 600;
         }
 
-        @children
+        VerticalLayout {
+            alignment: center;
+
+            @children
+        }
     }
 }

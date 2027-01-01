@@ -132,10 +132,18 @@ fn read(exe: &Path, deadline: Instant) -> Result<u8, Failure> {
     parse_level(&run_cli(exe, Action::Read, deadline)?).ok_or(Failure::Readback)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Link {
+    Keep,
+    Renew,
+    Drop,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Request {
     revision: usize,
     target: Option<u8>,
+    link: Link,
     at: Instant,
 }
 impl Request {
@@ -143,6 +151,7 @@ impl Request {
         Self {
             revision,
             target,
+            link: Link::Keep,
             at: Instant::now(),
         }
     }
@@ -156,11 +165,9 @@ enum Status {
     Ready,
     Mismatch,
     Failed(Failure),
+    Disconnected,
 }
 impl Status {
-    fn busy(self) -> bool {
-        matches!(self, Self::Reading | Self::Applying | Self::Verifying)
-    }
     fn retry(self) -> bool {
         matches!(self, Self::Failed(_) | Self::Mismatch)
     }
@@ -207,6 +214,18 @@ impl Panel {
         };
         Request::new(self.revision, target)
     }
+    fn disconnect(&mut self) -> Request {
+        let mut r = self.request(None);
+        r.link = Link::Drop;
+        self.status = Status::Disconnected;
+        r
+    }
+    fn reconnect(&mut self) -> Request {
+        let mut r = self.request(None);
+        r.link = Link::Renew;
+        self.confirmed = None;
+        r
+    }
     fn finish(&mut self, revision: usize, result: Result<u8, Failure>) -> bool {
         if revision != self.revision {
             return false;
@@ -229,6 +248,7 @@ impl Panel {
     fn connection(&self) -> &'static str {
         match (self.status, self.confirmed) {
             (Status::Failed(_), _) => "Not responding",
+            (Status::Disconnected, _) => "Disconnected",
             (_, None) => "Connecting…",
             _ => "Connected",
         }
@@ -241,8 +261,8 @@ impl Panel {
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
             (Status::Mismatch, None) => "TV kept another value".into(),
             (Status::Reading, _) => "Checking the TV…".into(),
-            (Status::Preview, _) => "Let go to set".into(),
-            (Status::Applying | Status::Verifying, _) => "Setting…".into(),
+            (Status::Preview | Status::Applying | Status::Verifying, _) => "Setting…".into(),
+            (Status::Disconnected, _) => "Brightness control is paused".into(),
             (Status::Ready, _) => "Set on the TV".into(),
         }
     }
@@ -269,9 +289,14 @@ fn coalesce(mut r: Request, queue: &Receiver<Request>) -> Request {
         else {
             return r;
         };
-        r = Request {
-            target: newer.target.or(r.target),
-            ..newer
+        r = if newer.link == Link::Keep {
+            Request {
+                target: newer.target.or(r.target),
+                link: r.link,
+                ..newer
+            }
+        } else {
+            newer
         };
     }
 }
@@ -304,6 +329,13 @@ fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Eve
         };
         let req = coalesce(first, &queue);
         let deadline = req.at + BUDGET;
+        if req.link != Link::Keep {
+            tv.disconnect();
+        }
+        if req.link == Link::Drop {
+            model_pending = false;
+            continue;
+        }
         let mut done = |r: Result<u8, Failure>| {
             model_pending |= r.is_ok() && !model_attempted;
             reply(Event::Done(req.revision, r));

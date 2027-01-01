@@ -1,4 +1,4 @@
-//! Per-user choices: start at sign-in and dark or light appearance.
+//! Per-user choices: start at sign-in and appearance.
 use super::*;
 use std::os::windows::ffi::OsStrExt;
 
@@ -23,15 +23,35 @@ unsafe fn flag(key: PCWSTR, name: PCWSTR) -> Option<bool> {
     (code == ERROR_SUCCESS).then_some(value != 0)
 }
 
-// Follow Windows until the person picks one.
-pub(super) unsafe fn light() -> bool {
-    flag(OWN, LIGHT)
-        .or_else(|| flag(WINDOWS, w!("AppsUseLightTheme")))
-        .unwrap_or(false)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Appearance {
+    System,
+    Light,
+    Dark,
 }
 
-pub(super) unsafe fn set_light(on: bool) {
-    let value = u32::from(on);
+pub(super) unsafe fn appearance() -> Appearance {
+    match flag(OWN, LIGHT) {
+        None => Appearance::System,
+        Some(true) => Appearance::Light,
+        Some(false) => Appearance::Dark,
+    }
+}
+
+// What the window shows now.
+pub(super) unsafe fn light() -> bool {
+    match appearance() {
+        Appearance::System => flag(WINDOWS, w!("AppsUseLightTheme")).unwrap_or(false),
+        choice => choice == Appearance::Light,
+    }
+}
+
+pub(super) unsafe fn set_appearance(choice: Appearance) {
+    if choice == Appearance::System {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, OWN, LIGHT);
+        return;
+    }
+    let value = u32::from(choice == Appearance::Light);
     RegSetKeyValueW(
         HKEY_CURRENT_USER,
         OWN,

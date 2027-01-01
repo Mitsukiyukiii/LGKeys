@@ -60,6 +60,7 @@ jobs:
           Get-ChildItem dist -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1MB, 2)) MB" } | Add-Content ci-out/package.txt
           Copy-Item dist/*.png ci-out
           Copy-Item dist/*-setup-x64.exe ci-out/setup.exe
+          Copy-Item dist/*-portable-x64.zip ci-out/portable.zip
           Copy-Item "dist/installer-stage/Licenses/Rust crates.txt" ci-out/crates.txt
       - name: Save results
         if: always()

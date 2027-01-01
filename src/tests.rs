@@ -149,7 +149,7 @@ fn keep_last_confirmation_until_new_readback() {
     assert_eq!(panel.confirmed, Some(10));
     let r = panel.request(Some(37));
     assert_eq!(panel.confirmed, Some(10));
-    assert!(panel.status.busy());
+    assert_eq!(panel.status, Status::Reading);
     panel.finish(r.revision, Err(Failure::Timeout));
     assert!(panel.status.retry());
     assert_eq!(panel.confirmed, Some(10));
@@ -271,4 +271,72 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
         ("Not responding", "TV not responding".into())
     );
     assert!(p.status.retry());
+}
+
+#[test]
+fn disconnect_ignores_late_replies_and_reconnect_starts_clean() {
+    let mut p = Panel::new();
+    let first = p.request(None);
+    p.finish(first.revision, Ok(40));
+    let late = p.request(Some(60));
+    let r = p.disconnect();
+    assert_eq!((r.link, r.target), (Link::Drop, None));
+    assert!(!p.finish(late.revision, Ok(60)));
+    assert_eq!(
+        (p.connection(), p.say()),
+        ("Disconnected", "Brightness control is paused".into())
+    );
+    assert!(!p.status.retry());
+    let r = p.reconnect();
+    assert_eq!((r.link, r.target), (Link::Renew, None));
+    assert_eq!((p.connection(), p.shown()), ("Connecting…", None));
+    p.finish(r.revision, Ok(60));
+    assert_eq!((p.connection(), p.shown()), ("Connected", Some(60)));
+}
+
+#[test]
+fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
+    #[derive(Default)]
+    struct Script(Vec<&'static str>);
+    impl backend::Tv for &mut Script {
+        fn set(&mut self, _: u8, _: Instant) -> Result<(), Failure> {
+            self.0.push("set");
+            Ok(())
+        }
+        fn read(&mut self, _: Instant) -> Result<u8, Failure> {
+            self.0.push("read");
+            Ok(20)
+        }
+        fn model(&mut self, _: Instant) -> Result<String, Failure> {
+            self.0.push("model");
+            Err(Failure::Readback)
+        }
+        fn disconnect(&mut self) {
+            self.0.push("disconnect");
+        }
+    }
+    let run = |links: &[(Option<u8>, Link)]| {
+        let (tx, rx) = mpsc::channel();
+        for (i, &(target, link)) in links.iter().enumerate() {
+            tx.send(Request {
+                link,
+                ..Request::new(i, target)
+            })
+            .unwrap();
+        }
+        drop(tx);
+        let mut script = Script::default();
+        let replies = std::cell::Cell::new(0);
+        worker(&mut script, rx, |_| replies.set(replies.get() + 1));
+        (script.0, replies.get())
+    };
+    // Disconnecting also throws away a change that was still waiting.
+    assert_eq!(
+        run(&[(Some(30), Link::Keep), (None, Link::Drop)]),
+        (vec!["disconnect"], 0)
+    );
+    assert_eq!(
+        run(&[(None, Link::Drop), (None, Link::Renew)]),
+        (vec!["disconnect", "read"], 1)
+    );
 }
