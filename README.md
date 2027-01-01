@@ -46,13 +46,13 @@ LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the 
 
 ## TV connection
 
-Open **Settings → TV connection → Add TV**. Choose **Pair** next to your TV and accept LGKeys with the TV remote. If your TV isn't listed, enter its IP address and choose **Find**. Use **Switch TV** to choose a saved TV or select it again to reconnect.
+Choose **Add TV** on first launch or in **Settings → TV connection**. Choose **Pair** next to your TV and accept LGKeys with the TV remote. If your TV isn't listed, enter its IP address and choose **Find**. Use **Switch TV** to choose a saved TV or select it again to reconnect.
 
-LGKeys can also use TVs paired in LGTV Companion. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV in both places shows once, with LGKeys' own pairing.
+LGKeys automatically uses existing LGTV Companion pairings. It only reads Companion's settings, and is tested with the format of versions 5.7.0 and 6.0.0. A TV in both places shows once, with LGKeys' own pairing. **Paired with** in Settings shows which pairing is in use. A TV marked **Via Companion** in search doesn't need a second pairing.
 
 - **Where pairings are kept:** `%LOCALAPPDATA%\LGKeys\TVs.json`. Windows encrypts the keys for your account, so another account or PC has to pair again. They are never part of the settings file.
 - **If the address changes:** LGKeys looks for the TV by its hardware address (MAC) on every connected network, and remembers where it found it. It sends the pairing key only to an address with that hardware. The TV has to be on the same local network as the PC.
-- **If the TV forgets LGKeys:** LGKeys says to pair again and does not send the old key a second time, because that would bring up a question on the TV.
+- **If a pairing is lost**, open **Settings → TV connection**. Use **Pair again** for a lost LGKeys pairing, or check the TV in LGTV Companion if it was paired there. LGKeys stops using a key the TV has rejected.
 - **Several PCs:** each one has its own pairing. The last change wins, and an open window shows a change made elsewhere within a few seconds.
 - **Changes are never repeated by themselves.** If the connection drops during one, LGKeys connects again and reads the level before offering **Retry**.
 - **Older TVs** without an encrypted connection work only through LGTV Companion's own tool, and only the ones added there.

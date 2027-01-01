@@ -157,6 +157,9 @@ impl App {
     }
 
     pub(super) unsafe fn hotkey(&self, id: usize) {
+        if self.panel.borrow().help().is_some() {
+            return self.open();
+        }
         let index = id.wrapping_sub(BASE as usize);
         let Some(hotkey) = self.store.get().hotkeys.get(index).copied() else {
             return;

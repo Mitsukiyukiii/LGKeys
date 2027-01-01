@@ -38,6 +38,7 @@ impl App {
         let tip = {
             let p = self.panel.borrow();
             match (p.status, p.confirmed) {
+                (Status::Failed(e), _) if e.setup() => "LGKeys: check TV setup".to_string(),
                 (Status::Failed(_), _) => "LGKeys: TV not responding".to_string(),
                 (Status::Disconnected, _) => "LGKeys: disconnected".to_string(),
                 (_, Some(v)) => format!("LGKeys: brightness {v}"),

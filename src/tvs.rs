@@ -27,6 +27,12 @@ pub(crate) struct Tv {
     pub own: bool,
 }
 
+impl Tv {
+    pub(crate) fn selectable(&self) -> bool {
+        self.problem.is_none() || (self.own && self.problem == Some(Failure::PairAgain))
+    }
+}
+
 /// Holds a secret, so it does not implement Debug.
 #[derive(Clone)]
 pub(crate) struct Pairing {
@@ -223,7 +229,7 @@ impl Tvs {
         let Some(tv) = usize::try_from(index).ok().and_then(|i| options.get(i)) else {
             return false;
         };
-        if tv.problem.is_some() {
+        if !tv.selectable() {
             return false;
         }
         self.select(&tv.id);
@@ -245,6 +251,32 @@ impl Tvs {
     /// Compare with an earlier stamp to see whether to read the list again.
     pub(crate) fn stamp(&self) -> Stamp {
         [self.0.store.stamp(), self.0.other.stamp()]
+    }
+
+    // Recheck both sources after discovery. A stale search or a retry must
+    // never start a second pairing for a TV already known to Companion.
+    pub(crate) fn can_pair(&self, macs: &[Mac], repair: Option<&str>) -> bool {
+        let Ok(others) = self.0.other.list() else {
+            return false;
+        };
+        if others.iter().any(|tv| share(&tv.macs, macs)) {
+            return false;
+        }
+        let Ok(own) = self.0.store.list() else {
+            return false;
+        };
+        let mut matches = own.iter().filter(|tv| share(&tv.macs, macs));
+        let Some(tv) = matches.next() else {
+            return repair.is_none();
+        };
+        if Some(tv.id.as_str()) != repair || matches.next().is_some() {
+            return false;
+        }
+        match self.0.store.load(&tv.id) {
+            Err(Failure::PairAgain) => true,
+            Ok(Route::Direct(pairing)) => self.0.store.refused(&pairing.key),
+            _ => false,
+        }
     }
 
     /// Keeps a new pairing and returns the TV's identity.

@@ -29,8 +29,13 @@ pub(crate) struct Found {
     pub model: Option<String>,
     pub ip: Ipv4Addr,
     pub mac: Mac,
-    /// Already in the list of TVs.
-    pub listed: bool,
+    pub known: Option<Known>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Known {
+    Own,
+    Companion,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +64,7 @@ pub(crate) enum Stopped {
     NoAnswer,
     /// The TV accepted, but its key could not be written to this PC.
     NotSaved,
+    CheckSaved,
 }
 
 #[cfg(test)]
@@ -79,6 +85,7 @@ impl Adding {
             Self::Stopped(Stopped::Refused) => "This TV refused LGKeys",
             Self::Stopped(Stopped::NoAnswer) => "TV not responding",
             Self::Stopped(Stopped::NotSaved) => "Could not save the TV",
+            Self::Stopped(Stopped::CheckSaved) => "Check saved TVs in Settings",
         }
     }
 }
@@ -188,19 +195,18 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
 
     /// Makes the TV ask whether to accept LGKeys.
     pub(crate) fn pair(&self, tv: &Found) {
-        self.ask(tv.name.clone(), Some(tv.ip), vec![tv.mac]);
+        self.ask(tv.name.clone(), Some(tv.ip), vec![tv.mac], None);
     }
 
-    /// The same for a TV in the list, wherever it is now.
-    #[cfg(test)]
+    /// Restore a lost LGKeys pairing, wherever the TV is now.
     pub(crate) fn pair_again(&self, id: &str) {
         let list = self.0.tvs.list().unwrap_or_default();
-        let Some(tv) = list.into_iter().find(|tv| tv.id == id) else {
+        let Some(tv) = list.into_iter().find(|tv| tv.own && tv.id == id) else {
             return self.start(Adding::Connecting, |shared, job| {
-                shared.finish(job, || Adding::Stopped(Stopped::NoAnswer));
+                shared.finish(job, || Adding::Stopped(Stopped::CheckSaved));
             });
         };
-        self.ask(tv.name, tv.ip, tv.macs);
+        self.ask(tv.name, tv.ip, tv.macs, Some(tv.id));
     }
 
     /// Progress may still be queued after a search finishes or the window closes.
@@ -220,9 +226,9 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
         }
     }
 
-    fn ask(&self, name: String, ip: Option<Ipv4Addr>, macs: Vec<Mac>) {
+    fn ask(&self, name: String, ip: Option<Ipv4Addr>, macs: Vec<Mac>, repair: Option<String>) {
         self.start(Adding::Connecting, move |shared, job| {
-            if let Err(why) = shared.ask(job, &name, ip, macs) {
+            if let Err(why) = shared.ask(job, &name, ip, macs, repair.as_deref()) {
                 shared.finish(job, || Adding::Stopped(why));
             }
         });
@@ -281,7 +287,7 @@ impl<L: Lan, D: Dial> Shared<L, D> {
                     model,
                     ip,
                     mac,
-                    listed: known.is_some(),
+                    known: known.map(|tv| if tv.own { Known::Own } else { Known::Companion }),
                 }
             })
             .collect()
@@ -293,9 +299,13 @@ impl<L: Lan, D: Dial> Shared<L, D> {
         name: &str,
         ip: Option<Ipv4Addr>,
         macs: Vec<Mac>,
+        repair: Option<&str>,
     ) -> Result<(), Stopped> {
         // Ask only the TV that was chosen, not whatever has its address now.
         let ip = locate(&self.lan, ip, &macs, after(5)).map_err(|_| Stopped::NoAnswer)?;
+        if !self.tvs.can_pair(&macs, repair) {
+            return Err(Stopped::CheckSaved);
+        }
         let connected = self.dial.dial(ip, after(5));
         let (mut wire, stop) = connected.map_err(|_| Stopped::NoAnswer)?;
         {

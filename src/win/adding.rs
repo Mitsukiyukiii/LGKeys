@@ -1,26 +1,33 @@
 use super::*;
-use crate::add::{Adding, Found, Stopped};
+use crate::add::{Adding, Found, Known, Stopped};
 
 #[derive(Default)]
 pub(super) struct Search {
     found: Vec<Found>,
     chosen: Option<Found>,
+    repair: Option<String>,
 }
 
 fn row(tv: &Found) -> FoundTv {
     FoundTv {
         name: tv.name.as_str().into(),
         ip: tv.ip.to_string().into(),
-        added: tv.listed,
+        status: match tv.known {
+            Some(Known::Own) => "Added",
+            Some(Known::Companion) => "Via Companion",
+            None => "",
+        }
+        .into(),
     }
 }
 
 impl Search {
     fn choose(&mut self, index: i32) -> Option<&Found> {
         let tv = self.found.get(usize::try_from(index).ok()?)?;
-        if tv.listed {
+        if tv.known.is_some() {
             return None;
         }
+        self.repair = None;
         self.chosen = Some(tv.clone());
         self.chosen.as_ref()
     }
@@ -40,10 +47,33 @@ fn step(state: &Adding) -> AddStep {
         Adding::Stopped(Stopped::Refused) => AddStep::Refused,
         Adding::Stopped(Stopped::NoAnswer) => AddStep::NoAnswer,
         Adding::Stopped(Stopped::NotSaved) => AddStep::NotSaved,
+        Adding::Stopped(Stopped::CheckSaved) => AddStep::CheckSaved,
     }
 }
 
 impl App {
+    pub(super) fn pairing_status(&self, panel: &Panel) {
+        let options = self.options.borrow();
+        let tv = options.get(self.ui.get_tv() as usize);
+        self.ui.set_setup(panel.help().is_some());
+        self.ui
+            .set_first_tv(panel.help() == Some(Help::AddTv) && tv.is_none());
+        let repair = panel.status == Status::Failed(Failure::PairAgain)
+            && tv.is_some_and(|tv| tv.own && self.tvs.can_pair(&tv.macs, Some(&tv.id)));
+        self.ui.set_can_repair(repair);
+        let note = match (panel.status, tv) {
+            (Status::Failed(Failure::PairAgain), _) if repair => "Pairing lost",
+            (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start",
+            (Status::Failed(Failure::NoCompanion), _) => "This TV needs LGTV Companion",
+            (Status::Failed(Failure::PairAgain | Failure::NotPaired), Some(tv)) if !tv.own => {
+                "Check this TV in LGTV Companion"
+            }
+            (Status::Failed(Failure::PairAgain), _) => "Check saved TVs before pairing",
+            _ => "",
+        };
+        self.ui.set_pairing_note(note.into());
+    }
+
     pub(super) fn connect_adding(&'static self) {
         self.ui.on_search_tvs(|| self.adder.search());
         self.ui.on_look_up_tv(|text| self.adder.look_up(&text));
@@ -54,8 +84,23 @@ impl App {
                 self.adder.pair(tv);
             }
         });
+        self.ui.on_pair_again(|| {
+            if !self.ui.get_can_repair() || self.ui.get_add_step() != AddStep::Closed {
+                return;
+            }
+            let options = self.options.borrow();
+            let Some(tv) = options.get(self.ui.get_tv() as usize).filter(|tv| tv.own) else {
+                return;
+            };
+            self.ui.set_adding(tv.name.as_str().into());
+            self.adding.borrow_mut().repair = Some(tv.id.clone());
+            self.adder.pair_again(&tv.id);
+        });
         self.ui.on_retry_pairing(|| {
-            if let Some(tv) = &self.adding.borrow().chosen {
+            let search = self.adding.borrow();
+            if let Some(id) = &search.repair {
+                self.adder.pair_again(id);
+            } else if let Some(tv) = &search.chosen {
                 self.adder.pair(tv);
             } else {
                 self.adder.search();
@@ -112,8 +157,23 @@ mod tests {
             model: None,
             ip: crate::recovery::tests::OLD,
             mac: crate::recovery::tests::MAC,
-            listed: false,
+            known: None,
         }
+    }
+
+    #[test]
+    fn only_new_tvs_offer_pairing_in_search() {
+        for (known, label) in [(Known::Own, "Added"), (Known::Companion, "Via Companion")] {
+            let mut search = Search::default();
+            search.found.push(Found {
+                known: Some(known),
+                ..found()
+            });
+            assert_eq!(row(&search.found[0]).status.as_str(), label);
+            assert!(search.choose(0).is_none());
+            assert!(search.chosen.is_none());
+        }
+        assert!(row(&found()).status.is_empty());
     }
 
     #[test]
@@ -153,6 +213,7 @@ mod tests {
             (Stopped::Refused, AddStep::Refused),
             (Stopped::NoAnswer, AddStep::NoAnswer),
             (Stopped::NotSaved, AddStep::NotSaved),
+            (Stopped::CheckSaved, AddStep::CheckSaved),
         ] {
             assert_eq!(step(&Adding::Stopped(reason)), screen);
         }

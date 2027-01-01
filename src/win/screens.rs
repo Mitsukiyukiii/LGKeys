@@ -42,7 +42,7 @@ fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
     let calls = Rc::new(Cell::new(0));
     let count = calls.clone();
     ui.on_search_tvs(move || count.set(count.get() + 1));
-    click(window, 675., 517.);
+    click(window, 675., 563.);
     assert_eq!(calls.get(), 1);
 
     // Leave Add TV through a tab, Advanced or the Settings toggle.
@@ -117,19 +117,35 @@ fn draw_all() {
     ui.set_adding("Bedroom".into());
     ui.set_found(ModelRc::new(VecModel::from(
         [
-            ("Living room", "192.168.1.50", true),
-            ("Bedroom", "192.168.1.51", false),
+            ("Living room", "192.168.1.50", "Added"),
+            ("Bedroom", "192.168.1.51", ""),
+            ("Office", "192.168.1.52", "Via Companion"),
         ]
-        .map(|(name, ip, added)| FoundTv {
+        .map(|(name, ip, status)| FoundTv {
             name: name.into(),
             ip: ip.into(),
-            added,
+            status: status.into(),
         })
         .to_vec(),
     )));
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
+        ("first-tv", false, Status::Failed(Failure::NotPaired), 0, 0),
+        (
+            "repair-own",
+            false,
+            Status::Failed(Failure::PairAgain),
+            1,
+            1,
+        ),
+        (
+            "repair-companion",
+            true,
+            Status::Failed(Failure::PairAgain),
+            1,
+            1,
+        ),
         (
             "not-responding",
             false,
@@ -155,13 +171,38 @@ fn draw_all() {
         ("add-timed-out", false, Status::Ready, 1, 1),
         ("add-refused", false, Status::Ready, 1, 1),
         ("add-not-saved", false, Status::Ready, 1, 1),
+        ("add-check-saved", false, Status::Ready, 1, 1),
         ("advanced-dark", false, Status::Ready, 2, 0),
         ("advanced-light", true, Status::Ready, 2, 0),
     ] {
         let mut p = Panel::new();
         let first = p.request(None);
-        p.finish(first.revision, Ok(40));
+        if matches!(state, Status::Failed(e) if e.setup()) {
+            ui.set_name("LG TV".into());
+        } else {
+            ui.set_name("LG G5".into());
+            p.finish(first.revision, Ok(40));
+        }
         p.status = state;
+        ui.set_setup(p.help().is_some());
+        ui.set_first_tv(name == "first-tv");
+        ui.set_paired_with(
+            if name == "repair-companion" {
+                "LGTV Companion"
+            } else {
+                "LGKeys"
+            }
+            .into(),
+        );
+        ui.set_can_repair(name == "repair-own");
+        ui.set_pairing_note(
+            match name {
+                "repair-own" => "Pairing lost",
+                "repair-companion" => "Check this TV in LGTV Companion",
+                _ => "",
+            }
+            .into(),
+        );
         let changed = name == "hotkeys-custom";
         let hotkeys = if changed {
             custom
@@ -190,6 +231,7 @@ fn draw_all() {
             "add-timed-out" => AddStep::TimedOut,
             "add-refused" => AddStep::Refused,
             "add-not-saved" => AddStep::NotSaved,
+            "add-check-saved" => AddStep::CheckSaved,
             _ => AddStep::Closed,
         });
         ui.set_tab(tab);
@@ -216,7 +258,14 @@ fn draw_all() {
             bitmap(&pixels, width, height),
         )
         .unwrap();
-        if name == "settings-tv" {
+        if name == "first-tv" {
+            let started = Rc::new(Cell::new(false));
+            let result = started.clone();
+            ui.on_search_tvs(move || result.set(true));
+            click(&window, 250., 165.);
+            assert!(started.get());
+            assert_eq!((ui.get_section(), ui.get_tab()), (1, 1));
+        } else if name == "settings-tv" {
             check_tv_controls(&ui, &window);
         }
     }

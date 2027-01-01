@@ -48,7 +48,12 @@ impl Failure {
     fn setup(self) -> bool {
         matches!(
             self,
-            Self::NoCompanion | Self::NotPaired | Self::TvGone | Self::PairAgain | Self::Damaged
+            Self::Start
+                | Self::NoCompanion
+                | Self::NotPaired
+                | Self::TvGone
+                | Self::PairAgain
+                | Self::Damaged
         )
     }
 }
@@ -121,11 +126,9 @@ impl Status {
 
 /// A button to show beside the problem.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
 enum Help {
-    GetCompanion,
     AddTv,
-    PairAgain,
+    Settings,
 }
 
 #[derive(Debug, PartialEq)]
@@ -261,26 +264,24 @@ impl Panel {
         }
     }
     // What the window can offer to put it right.
-    #[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
     fn help(&self) -> Option<Help> {
         let Status::Failed(e) = self.status else {
             return None;
         };
         match e {
-            Failure::NoCompanion => Some(Help::GetCompanion),
             Failure::NotPaired => Some(Help::AddTv),
-            Failure::PairAgain | Failure::Damaged => Some(Help::PairAgain),
+            _ if e.setup() => Some(Help::Settings),
             _ => None,
         }
     }
     // What went wrong, shown in place of the heading. Empty when all is well.
     fn say(&self) -> String {
         match (self.status, self.confirmed) {
-            (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
-            (Status::Failed(Failure::NoCompanion), _) => "Needs LGTV Companion".into(),
-            (Status::Failed(Failure::NotPaired), _) => "Add your TV".into(),
+            (Status::Failed(Failure::Start | Failure::NoCompanion | Failure::NotPaired), _) => {
+                "Check TV setup".into()
+            }
             (Status::Failed(Failure::TvGone), _) => "TV gone. Choose another.".into(),
-            (Status::Failed(Failure::PairAgain), _) => "Pair this TV again".into(),
+            (Status::Failed(Failure::PairAgain), _) => "Pairing lost".into(),
             (Status::Failed(Failure::Damaged), _) => "Saved TVs are damaged".into(),
             (Status::Failed(_), _) => "TV not responding".into(),
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),

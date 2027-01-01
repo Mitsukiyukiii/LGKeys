@@ -1,12 +1,12 @@
 // Finding and pairing a TV. Cancel, Try again and Pair share the right edge.
 import { Look, Label, Action, Heading, Row, Field } from "./parts.slint";
 
-export enum AddStep { closed, searching, found, none, bad-address, connecting, accept, declined, timed-out, refused, no-answer, not-saved }
+export enum AddStep { closed, searching, found, none, bad-address, connecting, accept, declined, timed-out, refused, no-answer, not-saved, check-saved }
 
 export struct FoundTv {
     name: string,
     ip: string,
-    added: bool,
+    status: string,
 }
 
 export component AddTv {
@@ -49,6 +49,9 @@ export component AddTv {
         }
         if (root.step == AddStep.not-saved) {
             return "Couldn’t save the TV on this PC";
+        }
+        if (root.step == AddStep.check-saved) {
+            return "Check saved TVs in Settings";
         }
         return "";
     }
@@ -98,9 +101,9 @@ export component AddTv {
             label: tv.name;
             hint: tv.ip;
 
-            Action {
-                text: tv.added ? "Added" : "Pair";
-                enabled: !tv.added;
+            value: tv.status;
+            if tv.status == "": Action {
+                text: "Pair";
                 clicked => {
                     root.pair(i);
                 }
@@ -117,7 +120,7 @@ export component AddTv {
         accessible-label: self.label + ". " + self.hint;
         accessible-live-region: polite;
 
-        if !root.waiting && root.step != AddStep.bad-address: Action {
+        if !root.waiting && root.step != AddStep.bad-address && root.step != AddStep.check-saved: Action {
             text: root.step == AddStep.none ? "Search again" : "Try again";
             clicked => {
                 if (root.step == AddStep.none) {

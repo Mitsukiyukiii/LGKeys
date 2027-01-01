@@ -233,6 +233,11 @@ export component PanelWindow inherits Window {
     in property <string> adding;
     in property <[FoundTv]> found;
     in property <bool> can-add;
+    in property <string> paired-with;
+    in property <string> pairing-note;
+    in property <bool> can-repair;
+    in property <bool> setup;
+    in property <bool> first-tv;
     // -1 until one is picked
     in property <int> tv;
     in property <string> connection;
@@ -279,6 +284,7 @@ export component PanelWindow inherits Window {
     callback look-up-tv(string);
     callback pair-tv(int);
     callback retry-pairing();
+    callback pair-again();
     callback cancel-adding();
     callback choose-tv(int);
     callback open-companion-page();
@@ -397,7 +403,7 @@ export component PanelWindow inherits Window {
             x: number.x + number.width + 22px;
             y: 149px;
             height: 32px;
-            text: root.offline ? "" : root.failed ? root.status : "Brightness";
+            text: root.offline || root.first-tv ? "" : root.failed ? root.status : "Brightness";
             font-size: 20px;
             font-weight: 600;
             color: root.failed ? Look.bad : Look.ink;
@@ -406,7 +412,21 @@ export component PanelWindow inherits Window {
             accessible-live-region: polite;
         }
 
-        if root.failed: Action {
+        if root.first-tv && (root.section != 1 || root.tab != 1): Action {
+            x: say.x;
+            y: 149px;
+            text: "Add TV";
+            outlined: true;
+            clicked => {
+                if (root.section != 1) {
+                    root.toggle(1);
+                }
+                root.tab = 1;
+                root.search-tvs();
+            }
+        }
+
+        if root.failed && !root.setup: Action {
             x: say.x + say.width + 14px;
             y: 149px;
             width: 72px;
@@ -435,8 +455,8 @@ export component PanelWindow inherits Window {
             level: root.level;
             known: root.known;
             snap: root.snap;
-            enabled: !root.offline;
-            opacity: root.offline ? 0.4 : 1;
+            enabled: !root.offline && !root.setup;
+            opacity: self.enabled ? 1 : 0.4;
             nudge(level) => {
                 root.nudge(level);
             }
@@ -453,8 +473,8 @@ export component PanelWindow inherits Window {
             height: 86px;
             hotkey: root.hotkeys[i];
             current: root.known && root.level == self.hotkey.amount;
-            enabled: !root.offline;
-            opacity: root.offline ? 0.4 : 1;
+            enabled: !root.offline && !root.setup;
+            opacity: self.enabled ? 1 : 0.4;
             clicked => {
                 root.apply(self.hotkey.amount);
             }
@@ -470,6 +490,9 @@ export component PanelWindow inherits Window {
             accessible-checkable: true;
             accessible-checked: root.section == 1;
             clicked => {
+                if (root.setup && root.section != 1) {
+                    root.tab = 1;
+                }
                 root.toggle(1);
             }
         }
@@ -627,7 +650,7 @@ export component PanelWindow inherits Window {
                 alignment: start;
 
                 Heading {
-                    text: root.offline ? "TV" : "Connected TV";
+                    text: root.offline || root.failed || !root.known ? "TV" : "Connected TV";
                 }
 
                 Row {
@@ -674,6 +697,21 @@ export component PanelWindow inherits Window {
                     }
                 }
 
+                if root.paired-with != "": Row {
+                    label: "Paired with";
+                    value: root.paired-with;
+                }
+
+                if root.pairing-note != "": Row {
+                    label: root.pairing-note;
+                    if root.can-repair: Action {
+                        text: "Pair again";
+                        clicked => {
+                            root.pair-again();
+                        }
+                    }
+                }
+
                 Row {
                     HorizontalLayout {
                         spacing: 8px;
@@ -686,7 +724,7 @@ export component PanelWindow inherits Window {
                             }
                         }
 
-                        Action {
+                        if root.tv >= 0 || root.offline: Action {
                             text: root.offline ? "Reconnect" : "Disconnect";
                             clicked => {
                                 if (root.offline) {

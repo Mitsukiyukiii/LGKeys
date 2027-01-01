@@ -128,6 +128,7 @@ impl App {
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
         ui.set_offline(p.status == Status::Disconnected);
+        self.pairing_status(&p);
     }
 
     unsafe fn update_tray(&self) {
@@ -141,7 +142,7 @@ impl App {
     }
 
     unsafe fn send(&self, target: Option<u8>) {
-        if self.offline() {
+        if self.offline() || (target.is_some() && self.panel.borrow().help().is_some()) {
             // Show why the shortcut did nothing.
             return self.open();
         }
@@ -238,6 +239,15 @@ impl App {
         let current = list.iter().position(|other| Some(other) == tv);
         let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
         self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
+        self.ui.set_paired_with(
+            match tv {
+                None => "",
+                Some(tv) if tv.problem == Some(Failure::NotPaired) => "",
+                Some(tv) if tv.own => "LGKeys",
+                Some(_) => "LGTV Companion",
+            }
+            .into(),
+        );
         self.ui
             .set_ip(known(tv.and_then(|tv| tv.ip).map(|ip| ip.to_string())));
         self.ui
@@ -245,7 +255,7 @@ impl App {
         self.ui.set_tv(current.map_or(-1, |i| i as i32));
         let options = list.iter().map(|tv| TvOption {
             name: tv.name.as_str().into(),
-            available: tv.problem.is_none(),
+            available: tv.selectable(),
         });
         self.ui
             .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
@@ -337,7 +347,7 @@ impl App {
         // Keep a change that did not work, for Retry. Read again after anything else.
         let keep = {
             let p = self.panel.borrow();
-            p.status.retry() && p.requested.is_some()
+            p.status.retry() && p.requested.is_some() && p.help().is_none()
         };
         if !keep {
             self.refresh();

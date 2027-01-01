@@ -280,22 +280,19 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
 #[test]
 fn missing_setup_says_so_and_what_would_help() {
     for (problem, text, help) in [
+        (Failure::NoCompanion, "Check TV setup", Some(Help::Settings)),
+        (Failure::Start, "Check TV setup", Some(Help::Settings)),
+        (Failure::NotPaired, "Check TV setup", Some(Help::AddTv)),
         (
-            Failure::NoCompanion,
-            "Needs LGTV Companion",
-            Some(Help::GetCompanion),
+            Failure::TvGone,
+            "TV gone. Choose another.",
+            Some(Help::Settings),
         ),
-        (Failure::NotPaired, "Add your TV", Some(Help::AddTv)),
-        (Failure::TvGone, "TV gone. Choose another.", None),
-        (
-            Failure::PairAgain,
-            "Pair this TV again",
-            Some(Help::PairAgain),
-        ),
+        (Failure::PairAgain, "Pairing lost", Some(Help::Settings)),
         (
             Failure::Damaged,
             "Saved TVs are damaged",
-            Some(Help::PairAgain),
+            Some(Help::Settings),
         ),
     ] {
         let mut p = Panel::new();

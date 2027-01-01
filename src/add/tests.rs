@@ -123,7 +123,7 @@ fn found() -> Found {
         model: None,
         ip: OLD,
         mac: MAC,
-        listed: false,
+        known: None,
     }
 }
 
@@ -151,10 +151,13 @@ fn search_lists_each_tv_once_from_every_adapter() {
     };
     assert_eq!(list.len(), 2);
     let g5 = list.iter().find(|tv| tv.mac == MAC).unwrap();
-    assert_eq!((g5.name.as_str(), g5.listed), ("LG G5", false));
+    assert_eq!((g5.name.as_str(), g5.known), ("LG G5", None));
     assert_eq!(g5.model.as_deref(), Some("OLED55G5WUA"));
     let hall = list.iter().find(|tv| tv.mac == OTHER).unwrap();
-    assert_eq!((hall.name.as_str(), hall.listed), ("Hall", true));
+    assert_eq!(
+        (hall.name.as_str(), hall.known),
+        ("Hall", Some(Known::Companion))
+    );
     assert_eq!((hall.ip, &hall.model), (NEW, &None));
     // Looking never contacts a TV.
     assert!(room.phone.dialed.lock().unwrap().is_empty());
@@ -298,8 +301,18 @@ fn only_the_chosen_tv_is_asked_even_after_it_moved() {
 
     // A TV from the list, whose key was refused, at a new address.
     let hall = tv("Hall", &[MAC, OTHER]);
-    room.other.set(std::slice::from_ref(&hall));
-    room.tvs.refuse("theirs");
+    room.folder
+        .store()
+        .save(
+            "Hall",
+            &Pairing {
+                ip: OLD,
+                key: "old-test-key".into(),
+                macs: hall.macs.clone(),
+            },
+        )
+        .unwrap();
+    room.tvs.refuse("old-test-key");
     assert_eq!(room.tvs.load().err(), Some(Failure::PairAgain));
     room.lan.answer(NEW, Some(OTHER));
     *room.lan.hints.lock().unwrap() = vec![(NEW, "")];
@@ -315,14 +328,51 @@ fn only_the_chosen_tv_is_asked_even_after_it_moved() {
 
     room.adder.pair_again("gone");
     assert_eq!(room.next(), Adding::Connecting);
-    assert_eq!(room.next(), Adding::Stopped(Stopped::NoAnswer));
+    assert_eq!(room.next(), Adding::Stopped(Stopped::CheckSaved));
+}
+
+#[test]
+fn companion_tvs_are_protected_even_after_search_or_refusal() {
+    let room = Room::new(&[prompt()], false);
+    let stale = found();
+    let hall = tv("Hall", &[OTHER, MAC]);
+    room.other.set(std::slice::from_ref(&hall));
+    room.adder.pair(&stale);
+    assert_eq!(room.next(), Adding::Connecting);
+    assert_eq!(room.next(), Adding::Stopped(Stopped::CheckSaved));
+    room.tvs.refuse("theirs");
+    room.adder.pair_again(&hall.id);
+    assert_eq!(room.next(), Adding::Connecting);
+    assert_eq!(room.next(), Adding::Stopped(Stopped::CheckSaved));
+    assert!(room.phone.dialed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_working_own_pairing_cannot_be_replaced_by_retry() {
+    let room = Room::new(&[prompt()], false);
+    let id = room
+        .folder
+        .store()
+        .save(
+            "Hall",
+            &Pairing {
+                ip: OLD,
+                key: "test-only".into(),
+                macs: vec![MAC],
+            },
+        )
+        .unwrap();
+    room.adder.pair_again(&id);
+    assert_eq!(room.next(), Adding::Connecting);
+    assert_eq!(room.next(), Adding::Stopped(Stopped::CheckSaved));
+    assert!(room.phone.dialed.lock().unwrap().is_empty());
 }
 
 #[test]
 fn a_key_that_cannot_be_saved_is_reported() {
     let room = Room::new(&[prompt(), accepted("new-key")], false);
-    // A file where LGKeys' folder should be.
-    std::fs::write(room.folder.0.join("LGKeys"), "").unwrap();
+    // The list can be read, but the temporary save file cannot be created.
+    std::fs::create_dir_all(room.folder.file().with_extension("tmp")).unwrap();
     room.adder.pair(&found());
     assert_eq!(room.next(), Adding::Connecting);
     assert_eq!(room.next(), Adding::Accept);
@@ -345,6 +395,7 @@ fn every_state_has_short_text() {
         Adding::Stopped(Stopped::Refused),
         Adding::Stopped(Stopped::NoAnswer),
         Adding::Stopped(Stopped::NotSaved),
+        Adding::Stopped(Stopped::CheckSaved),
     ] {
         assert!((1..=34).contains(&state.say().chars().count()));
     }

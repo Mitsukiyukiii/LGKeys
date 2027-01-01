@@ -68,7 +68,7 @@ fn live_read_only() {
         loop {
             match rx.recv_timeout(Duration::from_secs(10)).expect("search") {
                 Event::Adding(_, Adding::Found(found)) => {
-                    let listed = found.iter().filter(|tv| tv.listed).count();
+                    let listed = found.iter().filter(|tv| tv.known.is_some()).count();
                     let models: Vec<_> = found.iter().map(|tv| tv.model.clone()).collect();
                     println!(
                         "search {round}: {} found, {listed} in the list, models {models:?}, {} ms",
