@@ -9,8 +9,10 @@ pub(crate) trait Tv {
     fn read(&mut self, deadline: Instant) -> Result<u8, Failure>;
     fn set(&mut self, target: u8, deadline: Instant) -> Result<(), Failure>;
     fn model(&mut self, deadline: Instant) -> Result<String, Failure>;
-    // The next call connects again.
-    fn disconnect(&mut self) {}
+    // The next call connects again. True when that is to another TV.
+    fn disconnect(&mut self) -> bool {
+        false
+    }
 }
 
 impl<W: webos::Wire> Tv for webos::Session<W> {
@@ -34,6 +36,10 @@ pub(crate) trait Connector {
         Ok(())
     }
     fn changed(&self) -> bool {
+        false
+    }
+    // Move to the TV chosen in the window. True when that is another one.
+    fn switch(&mut self) -> bool {
         false
     }
 }
@@ -110,9 +116,10 @@ impl<D: Connector, C: Tv> Tv for Backend<D, C> {
     fn model(&mut self, deadline: Instant) -> Result<String, Failure> {
         self.query(deadline, |tv, d| tv.model(d))
     }
-    fn disconnect(&mut self) {
+    fn disconnect(&mut self) -> bool {
         self.direct = None;
         self.retry_at = Instant::now();
+        self.dial.switch()
     }
     fn set(&mut self, target: u8, deadline: Instant) -> Result<(), Failure> {
         if target > 100 {

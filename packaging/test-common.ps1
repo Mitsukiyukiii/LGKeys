@@ -4,6 +4,7 @@ Initialize-TestMachine
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Smoke -Name Edit -MemberDefinition @"
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, string text);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
 "@
 
 $setup = (Get-Item "$Dist\*-setup-x64.exe").FullName
@@ -50,7 +51,8 @@ function Get-Shown($Window) {
     @($Window.FindAll('Descendants', $everything) | Where-Object { -not $_.Current.IsOffscreen })
 }
 function Press-Button($Button) {
-    $Button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    # Setup's buttons do not offer UI Automation's Invoke.
+    [Smoke.Edit]::PostMessageW([IntPtr]$Button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
 # Waits for a message box and returns it.
 function Wait-Box([string] $Text) {
@@ -77,7 +79,7 @@ function Answer-Box($Box, [string] $Answer) {
 
 # Clicks through the real wizard the way a person would. Returns the page names and
 # leaves the words on each page in $script:wizard. Setup must always exit with 0.
-function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [bool] $Companion = $true, [string] $Refused) {
+function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [string] $Refused) {
     $byClass = New-Object Windows.Automation.PropertyCondition $automation::ClassNameProperty, 'TWizardForm'
     $p = Start-Process $setup "/LOG=`"$log`"" -PassThru
     $pages = @()
@@ -96,8 +98,7 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [bool]
             if (-not $next -or $text -eq $last) { continue }
             $page = switch -Regex ($text) {
                 'Where should LGKeys be installed' { 'folder'; break }
-                'Where should LGKeys save' { 'settings'; break }
-                'needs this app to connect' { 'companion'; break }
+                'Where should LGKeys save its' { 'settings'; break }
                 'additional tasks' { 'tasks'; break }
                 'Ready to Install' { 'ready'; break }
                 default { if ($next.Current.Name -match 'Finish') { 'finished' } else { 'welcome' } }
@@ -115,11 +116,6 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [bool]
                 }
                 [Smoke.Edit]::SendMessageW([IntPtr]$edit.Current.NativeWindowHandle, 12, [IntPtr]::Zero, $typed) | Out-Null
             }
-            if ($page -eq 'companion' -and -not $Companion) {
-                $window.SetFocus()
-                [Windows.Forms.SendKeys]::SendWait('{DOWN}')
-                [Windows.Forms.SendKeys]::SendWait(' ')
-            }
             Start-Sleep -Milliseconds 300
             $pages += $page
             $labels = ($shown | Where-Object { $_.Current.ClassName -eq 'TNewStaticText' } | ForEach-Object { $_.Current.Name }) -join ' / '
@@ -133,9 +129,9 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [bool]
     if (-not $p.HasExited) { Save-Picture "$Name-stuck" }
     Assert $p.HasExited "The wizard did not finish. Pages: $($pages -join ', '). Last page: $text"
     Assert ($p.ExitCode -eq 0) "Setup exited with code $($p.ExitCode)"
-    # The last page opens LGKeys, and the download page when Companion is missing.
+    # The last page opens LGKeys.
     Start-Sleep -Seconds 3
-    Get-Process LGKeys, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process LGKeys -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Seconds 1
     $pages
 }
@@ -146,7 +142,7 @@ function Use-Uninstaller([string] $Name, [string] $Folder, [bool] $DeleteSetting
     $box = Wait-Box 'Remove LGKeys'
     Save-Picture "$Name-1-confirm"
     Answer-Box $box 'Yes'
-    $box = Wait-Box 'Delete your saved LGKeys settings'
+    $box = Wait-Box 'Delete your LGKeys settings'
     Save-Picture "$Name-2-settings"
     if ($DeleteSettings) { Answer-Box $box 'Yes' }
     else {
@@ -158,17 +154,3 @@ function Use-Uninstaller([string] $Name, [string] $Folder, [bool] $DeleteSetting
     Wait-Gone $Folder
 }
 
-# Opens the installed app and returns the words in its window.
-function Read-Panel([string] $Folder, [string] $Picture) {
-    $p = Start-Process "$Folder\LGKeys.exe" -PassThru
-    Wait-Panel $true
-    Start-Sleep -Seconds 4
-    Save-Picture $Picture
-    $byPid = New-Object Windows.Automation.PropertyCondition $automation::ProcessIdProperty, $p.Id
-    $words = foreach ($window in $automation::RootElement.FindAll('Children', $byPid)) {
-        $window.FindAll('Descendants', $everything) | ForEach-Object { $_.Current.Name }
-    }
-    Stop-Process -Id $p.Id
-    Wait-Panel $false
-    $words -join ' | '
-}

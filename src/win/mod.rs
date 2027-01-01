@@ -126,9 +126,7 @@ impl App {
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());
-        let (title, button) = p.setup().unwrap_or_default();
-        ui.set_setup(title.into());
-        ui.set_setup_button(button.into());
+        ui.set_setup_button(p.setup_button().into());
         ui.set_offline(p.status == Status::Disconnected);
     }
 
@@ -340,6 +338,10 @@ impl App {
             RESULT => {
                 while let Ok(event) = self.events.try_recv() {
                     match event {
+                        Event::Model(label) if label.is_empty() => {
+                            self.ui.set_name("LG TV".into());
+                            self.ui.set_model("Not known yet".into());
+                        }
                         Event::Model(label) => {
                             self.ui
                                 .set_name(format!("LG {}", short_model(&label)).into());
@@ -472,6 +474,8 @@ pub fn run() -> Result<(), String> {
         }
         let source =
             companion::Source::standard().ok_or("Windows’ shared settings folder is unavailable.")?;
+        let cli = source.cli();
+        let tvs = tvs::Tvs::new(source, settings::tv(), settings::set_tv);
         let icon = tray::icon();
         if icon.is_null() {
             return Err("Could not create the LGKeys tray icon.".into());
@@ -533,8 +537,7 @@ pub fn run() -> Result<(), String> {
                     PostMessageW(address as HWND, RESULT, 0, 0);
                 }
             };
-            let cli = source.cli();
-            let tv = backend::Backend::new(direct::Dialer::new(source), cli);
+            let tv = backend::Backend::new(direct::Dialer::new(tvs), cli);
             worker(tv, rx, post);
         });
         let a: &'static App = Box::leak(Box::new(App {

@@ -90,10 +90,8 @@ fn draw_all() {
         let first = p.request(None);
         p.finish(first.revision, Ok(40));
         p.status = state;
-        let (title, button) = p.setup().unwrap_or_default();
-        ui.set_setup(title.into());
-        ui.set_setup_button(button.into());
-        ui.set_known(title.is_empty());
+        ui.set_setup_button(p.setup_button().into());
+        ui.set_known(p.setup_button().is_empty());
         ui.set_level(p.shown().unwrap().into());
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());

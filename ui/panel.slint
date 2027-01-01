@@ -221,8 +221,7 @@ export component PanelWindow inherits Window {
     in property <string> connection;
     in property <string> status;
     in property <bool> failed;
-    // What to sort out in LGTV Companion, and its button. Usually empty.
-    in property <string> setup;
+    // A button that helps with missing setup. Usually empty.
     in property <string> setup-button;
     // Disconnected on purpose, unlike failed.
     in property <bool> offline;
@@ -361,7 +360,7 @@ export component PanelWindow inherits Window {
             x: number.x + number.width + 22px;
             y: 122px;
             height: 27px;
-            text: root.setup != "" ? root.setup : "OLED brightness";
+            text: "OLED brightness";
             font-size: 20px;
             font-weight: 600;
         }
@@ -373,11 +372,11 @@ export component PanelWindow inherits Window {
             text: root.status;
             color: root.failed ? Look.bad : Look.mute;
             accessible-role: text;
-            accessible-label: root.setup != "" ? root.setup + ". " + root.status : root.status;
+            accessible-label: root.status;
             accessible-live-region: polite;
         }
 
-        if root.setup != "": Action {
+        if root.setup-button != "": Action {
             x: say.x + say.width + 10px;
             y: 149px;
             width: 130px;
@@ -389,7 +388,7 @@ export component PanelWindow inherits Window {
         }
 
         if root.failed: Action {
-            x: say.x + say.width + (root.setup != "" ? 148px : 10px);
+            x: say.x + say.width + (root.setup-button != "" ? 148px : 10px);
             y: 149px;
             width: 72px;
             text: "Retry";

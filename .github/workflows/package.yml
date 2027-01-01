@@ -73,11 +73,6 @@ jobs:
         run: |
           try { ./packaging/test-installer.ps1 -Dist dist }
           catch { Write-Host "::error title=Test installer::$_"; exit 1 }
-      - name: Test LGTV Companion setup
-        shell: powershell
-        run: |
-          try { ./packaging/test-companion.ps1 -Dist dist }
-          catch { Write-Host "::error title=Test LGTV Companion setup::$_"; exit 1 }
       - name: Build MSIX
         shell: powershell
         env:

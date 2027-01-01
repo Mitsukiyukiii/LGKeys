@@ -152,7 +152,7 @@ fn keep_last_confirmation_until_new_readback() {
     assert_eq!(panel.confirmed, Some(10));
     let r = panel.request(Some(37));
     assert_eq!(panel.confirmed, Some(10));
-    assert_eq!(panel.status, Status::Reading);
+    assert_eq!(panel.status, Status::Applying);
     panel.finish(r.revision, Err(Failure::Timeout));
     assert!(panel.status.retry());
     assert_eq!(panel.confirmed, Some(10));
@@ -271,35 +271,32 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     p.finish(r.revision, Err(Failure::Timeout));
     assert_eq!(
         (p.connection(), p.say()),
-        ("Not responding", "TV not responding. Is it on?".into())
+        ("Not responding", "TV not responding".into())
     );
     assert!(p.status.retry());
-    assert_eq!(p.setup(), None);
+    assert_eq!(p.setup_button(), "");
 }
 
 #[test]
-fn missing_setup_names_the_step_and_offers_a_button() {
-    for (problem, title, button) in [
+fn missing_setup_says_so_and_offers_a_button() {
+    for (problem, text, button) in [
         (
             Failure::NoCompanion,
-            "LGTV Companion isn’t installed",
+            "Companion isn’t installed",
             "Get Companion",
         ),
-        (
-            Failure::NotPaired,
-            "No TV paired in LGTV Companion",
-            "Open Companion",
-        ),
+        (Failure::NotPaired, "No TV paired", "Open Companion"),
+        (Failure::TvGone, "TV gone. Choose another.", ""),
     ] {
         let mut p = Panel::new();
         let r = p.request(None);
         p.finish(r.revision, Err(problem));
-        assert_eq!(p.connection(), "Not set up");
-        assert_eq!(p.setup(), Some((title, button)));
+        assert_eq!((p.connection(), p.say()), ("Not set up", text.into()));
+        assert_eq!(p.setup_button(), button);
         assert!(p.status.retry());
         let r = p.request(None);
         p.finish(r.revision, Ok(40));
-        assert_eq!((p.connection(), p.setup()), ("Connected", None));
+        assert_eq!((p.connection(), p.setup_button()), ("Connected", ""));
     }
 }
 
@@ -341,8 +338,9 @@ fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
             self.0.push("model");
             Err(Failure::Readback)
         }
-        fn disconnect(&mut self) {
+        fn disconnect(&mut self) -> bool {
             self.0.push("disconnect");
+            false
         }
     }
     let run = |links: &[(Option<u8>, Link)]| {

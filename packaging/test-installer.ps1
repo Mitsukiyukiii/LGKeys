@@ -57,14 +57,15 @@ New-Item -ItemType Directory $locked | Out-Null
 icacls $locked /deny "$env:USERNAME`:(OI)(CI)(W,AD,WD)" | Out-Null
 New-Item -ItemType Directory $mine | Out-Null
 [IO.File]::WriteAllText("$mine\diary.txt", 'mine')
-$pages = Use-Wizard 'custom' $custom $mine $false "$locked\LGKeys"
-Assert (($pages -join ' ') -eq 'welcome folder settings tasks companion ready finished') "Unexpected pages: $($pages -join ', ')"
+$pages = Use-Wizard 'custom' $custom $mine "$locked\LGKeys"
+Assert (($pages -join ' ') -eq 'welcome folder settings tasks ready finished') "Unexpected pages: $($pages -join ', ')"
 Assert (Test-Path "$custom\LGKeys.exe") 'LGKeys is not in the chosen folder'
 Assert (-not (Test-Path $app)) 'LGKeys is also in the default folder'
 Assert ((Get-Value $own SettingsFolder) -eq $mine) 'The chosen settings folder was not saved'
 Assert ((Get-Content "$mine\$file" -Raw) -eq 'first') 'The settings were not copied to the new folder'
 Assert ((Get-Content "$settings\$file" -Raw) -eq 'first') 'The old settings file is gone'
-Write-Output "PASS wizard with both folders chosen, and a folder it cannot write to refused. Pages: $($pages -join ', ')"
+Write-Output "PASS wizard with both folders chosen, and a folder it cannot write to refused"
+Write-Output $wizard
 
 foreach ($option in "/DIR=`"$locked\LGKeys`"", "/SETTINGSDIR=`"$locked\LGKeys`"", '/SETTINGSDIR=relative') {
     $code = Invoke-Setup @($option)

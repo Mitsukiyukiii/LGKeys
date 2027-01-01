@@ -36,14 +36,14 @@ enum Failure {
     Range,
     NoCompanion,
     NotPaired,
+    TvGone,
 }
 impl Failure {
-    // The person has to do something in LGTV Companion first.
+    // Nothing is wrong with the TV. The person has to set something up first.
     fn setup(self) -> bool {
-        matches!(self, Self::NoCompanion | Self::NotPaired)
+        matches!(self, Self::NoCompanion | Self::NotPaired | Self::TvGone)
     }
 }
-
 fn parse_model(raw: &str) -> Option<String> {
     let name = raw.trim().trim_matches('"').trim();
     // Only a model label belongs in the panel, never raw CLI output.
@@ -192,25 +192,22 @@ impl Panel {
             _ => "Connected",
         }
     }
-    // What is missing in LGTV Companion, and the button that helps with it.
-    fn setup(&self) -> Option<(&'static str, &'static str)> {
+    // A button that helps with missing setup.
+    fn setup_button(&self) -> &'static str {
         match self.status {
-            Status::Failed(Failure::NoCompanion) => {
-                Some(("LGTV Companion isn’t installed", "Get Companion"))
-            }
-            Status::Failed(Failure::NotPaired) => {
-                Some(("No TV paired in LGTV Companion", "Open Companion"))
-            }
-            _ => None,
+            Status::Failed(Failure::NoCompanion) => "Get Companion",
+            Status::Failed(Failure::NotPaired) => "Open Companion",
+            _ => "",
         }
     }
     // The line under the brightness heading.
     fn say(&self) -> String {
         match (self.status, self.confirmed) {
             (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
-            (Status::Failed(Failure::NoCompanion), _) => "LGKeys needs it.".into(),
-            (Status::Failed(Failure::NotPaired), _) => "Pair it, then retry.".into(),
-            (Status::Failed(_), _) => "TV not responding. Is it on?".into(),
+            (Status::Failed(Failure::NoCompanion), _) => "Companion isn’t installed".into(),
+            (Status::Failed(Failure::NotPaired), _) => "No TV paired".into(),
+            (Status::Failed(Failure::TvGone), _) => "TV gone. Choose another.".into(),
+            (Status::Failed(_), _) => "TV not responding".into(),
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
             (Status::Mismatch, None) => "TV kept another value".into(),
             (Status::Reading, _) => "Checking the TV…".into(),
@@ -225,6 +222,7 @@ impl Panel {
 enum Event {
     Checking(usize),
     Done(usize, Result<u8, Failure>),
+    // Empty after switching to another TV.
     Model(String),
 }
 
@@ -282,8 +280,11 @@ fn worker(mut tv: impl backend::Tv, queue: Receiver<Request>, reply: impl Fn(Eve
         };
         let req = coalesce(first, &queue);
         let deadline = req.at + BUDGET;
-        if req.link != Link::Keep {
-            tv.disconnect();
+        if req.link != Link::Keep && tv.disconnect() {
+            // Forget the other TV's model and ask this one.
+            model_attempted = false;
+            model_pending = false;
+            reply(Event::Model(String::new()));
         }
         if req.link == Link::Drop {
             model_pending = false;
@@ -329,6 +330,7 @@ mod direct;
 #[cfg(windows)]
 mod lan;
 mod recovery;
+mod tvs;
 mod webos;
 #[cfg(windows)]
 mod win;
