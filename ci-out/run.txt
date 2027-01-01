@@ -1,7 +1,7 @@
-size: 9.74 MB
-tray only: private 3 MB, working set 18.3 MB, cpu 0.06 s
+size: 9.82 MB
+tray only: private 3 MB, working set 18.4 MB, cpu 0.02 s
 alive after open: True
-open: private 5.2 MB, working set 24.8 MB, cpu 0.09 s
+open: private 5.1 MB, working set 24.8 MB, cpu 0.06 s
 --- simple
 window 'LGKeys' 132,350,880,358
   Image '' focus=False 160,361,22,22
@@ -163,20 +163,20 @@ run key: "D:\a\LGKeys\LGKeys\target\release\LGKeys.exe" --tray
 press Start when I sign in: ok
 run key: 
 press TV connection: ok
-press Switch TV, Choose a TV: ok
-press Disconnect: ok
-press Reconnect: ok
-press Advanced: ok
-press Settings: ok
-press Settings: ok
+press Switch TV, No TVs: ok
+press Disconnect: not found
+press Reconnect: not found
+press Advanced: not found
+press Settings: not found
+press Settings: not found
 alive after Esc: True
 windows after Esc: Winit Thread Event Target
-hidden again: private 6.2 MB, working set 26.4 MB, cpu 0.19 s
+hidden again: private 6.7 MB, working set 27.1 MB, cpu 0.16 s
 cpu over 10 s hidden: 0 s
 press Settings: ok
-press App: ok
-press Exit: ok
-exited: True code 0
+press App: not found
+press Exit: not found
+exited: False code 
 press Settings: ok
 press Snap slider to 10s: ok
 snap saved: 1
