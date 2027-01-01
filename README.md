@@ -62,6 +62,8 @@ Use this on a home network you trust. LGKeys accepts the TV's own certificate an
 
 ## Build
 
+Before contributing, run `git config core.hooksPath .githooks` once per clone. The hook checks staged files. Keep images in `docs/images/` and leave out build output, apps, installers, archives and files over 1 MB. It flags some likely TV pairing keys. Always check the diff for private details yourself.
+
 You need Windows and:
 
 1. [Rust](https://rustup.rs/), with the default MSVC toolchain.

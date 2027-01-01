@@ -1,5 +1,4 @@
 /target/
 .env
 .env.*
-AGENTS.md
 CLAUDE.md

@@ -2,7 +2,6 @@
 name: Linux tests
 on:
   push:
-    branches: [main, dev, "claude/**"]
   pull_request:
 permissions:
   contents: read
@@ -12,4 +11,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: Check tracked files
+        run: .githooks/pre-commit --all
       - run: cargo test --locked

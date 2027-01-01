@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Check index objects, even when the working copy has unstaged edits.
+set -eo pipefail
+export LC_ALL=C
+shopt -s nocasematch
+
+reject() {
+    printf 'LGKeys: %q: %s\n' "$path" "$1" >&2
+    exit 1
+}
+
+check() {
+    case "/$path/" in
+        */target/*|*/dist/*|*/ci-out/*|*/ci-companion/*) reject "build output" ;;
+    esac
+    case "$path" in
+        *.png|*.apng|*.jpg|*.jpeg|*.jfif|*.gif|*.bmp|*.webp|*.svg|*.svgz|*.ico|*.tif|*.tiff|*.avif|*.heic|*.heif)
+            [ "$path" != "${path#docs/images/}" ] || reject "images belong in docs/images/" ;;
+        *.exe|*.msi|*.msix|*.msixbundle|*.appx|*.appxbundle|*.dll|*.zip|*.7z|*.rar|*.tar|*.gz|*.bz2|*.xz)
+            reject "installer, binary or archive" ;;
+    esac
+    size=$(git cat-file -s "$oid") || reject "cannot read staged file"
+    (( size <= 1000000 )) || reject "file exceeds 1 MB"
+    # Check labeled values without printing them. Test fixtures use short fake keys.
+    if git cat-file blob "$oid" | grep -aEi "(SessionKey|client-key)[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[[:alnum:]_+./=-]{16,}" >/dev/null; then
+        reject "possible TV pairing key"
+    elif [[ "${PIPESTATUS[*]}" != "0 1" ]]; then
+        reject "cannot inspect staged file"
+    fi
+}
+
+if [[ $1 == --all ]]; then
+    # Actions checks the complete snapshot, including on a shallow checkout.
+    git ls-files --stage -z | while IFS= read -r -d '' entry; do
+        path=${entry#*$'\t'}
+        read -r _ oid _ <<< "${entry%%$'\t'*}"
+        check
+    done
+else
+    # A rename counts as a new path. Deleted files need no checks.
+    git diff --cached --raw -z --no-abbrev --no-renames --diff-filter=ACMT -- |
+    while IFS= read -r -d '' header && IFS= read -r -d '' path; do
+        read -r _ _ _ oid _ <<< "$header"
+        check
+    done
+fi
