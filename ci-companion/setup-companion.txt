@@ -1,0 +1,10 @@
+FAILED: Setup exited with code 1
+at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 20
+at Install-Quietly, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 31
+at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-companion.ps1: line 30
+at <ScriptBlock>, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 8
+at <ScriptBlock>, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 3
+at Step, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 3
+at <ScriptBlock>, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 8
+at <ScriptBlock>, <No file>: line 1
+

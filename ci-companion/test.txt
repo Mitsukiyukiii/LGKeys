@@ -1,20 +1,15 @@
-exit 101, 3 s
-error: mismatched closing delimiter: `)`
-  --> src\direct.rs:82:2
+exit 101, 6 s
+error[E0433]: cannot find type `PathBuf` in this scope
+  --> src\win\screens.rs:67:18
    |
-82 | s{// Limited to the private IPv4 + MAC matched above.}{// Limited to a private IPv4 address whose MAC was just checked.} or die 7;
-   |  ^ unclosed delimiter
-...
-86 |             })}{                // SAFETY: Drop joins this thread before releasing ws.
-   |              ^ mismatched closing delimiter
+67 |     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/screens");
+   |                  ^^^^^^^ use of undeclared type `PathBuf`
+   |
+   = note: struct `crate::store::tests::PathBuf` exists but is inaccessible
+help: consider importing this struct
+   |
+ 3 + use std::path::PathBuf;
+   |
 
-error: mismatched closing delimiter: `)`
-   --> src\direct.rs:69:2
-    |
- 69 | s{struct Handshake {}{enum Timer {
-    |  ^ unclosed delimiter
-...
-107 |             })
-    |              ^ mismatched closing delimiter
-
-error: could not compile `LGKeys` (bin "LGKeys" test) due to 2 previous errors
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `LGKeys` (bin "LGKeys" test) due to 1 previous error

@@ -1,20 +1,2 @@
-exit 101, 2 s
-error: mismatched closing delimiter: `)`
-  --> src\direct.rs:82:2
-   |
-82 | s{// Limited to the private IPv4 + MAC matched above.}{// Limited to a private IPv4 address whose MAC was just checked.} or die 7;
-   |  ^ unclosed delimiter
-...
-86 |             })}{                // SAFETY: Drop joins this thread before releasing ws.
-   |              ^ mismatched closing delimiter
-
-error: mismatched closing delimiter: `)`
-   --> src\direct.rs:69:2
-    |
- 69 | s{struct Handshake {}{enum Timer {
-    |  ^ unclosed delimiter
-...
-107 |             })
-    |              ^ mismatched closing delimiter
-
-error: could not compile `LGKeys` (bin "LGKeys") due to 2 previous errors
+exit 0, 73 s
+    Finished `release` profile [optimized] target(s) in 1m 12s
