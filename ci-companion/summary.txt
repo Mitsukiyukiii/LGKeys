@@ -1,0 +1,8 @@
+commit 72a262339b512df7aa3d27bf608e9667589df445676cb6e10b3355795c9dfc89
+FAIL fmt
+FAIL clippy
+FAIL test
+pass build
+pass setup-build
+FAIL setup
+FAIL setup-companion

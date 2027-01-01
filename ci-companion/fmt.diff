@@ -1,0 +1,241 @@
+diff --git a/src/add.rs b/src/add.rs
+index 9849505..0f23081 100644
+--- a/src/add.rs
++++ b/src/add.rs
+@@ -234,8 +234,7 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
+         drop(job);
+         let started = thread::Builder::new().spawn(move || work(&shared, number));
+         if started.is_err() {
+-            self.0
+-                .finish(number, || Adding::Stopped(Stopped::NoAnswer));
++            self.0.finish(number, || Adding::Stopped(Stopped::NoAnswer));
+         }
+     }
+ }
+diff --git a/src/add/tests.rs b/src/add/tests.rs
+index 0641242..999a4e6 100644
+--- a/src/add/tests.rs
++++ b/src/add/tests.rs
+@@ -81,11 +81,7 @@ struct Room {
+ 
+ impl Room {
+     fn new(replies: &[String], off: bool) -> Self {
+-        let (folder, lan, other) = (
+-            Folder::new(),
+-            Arc::new(Network::default()),
+-            Fake::default(),
+-        );
++        let (folder, lan, other) = (Folder::new(), Arc::new(Network::default()), Fake::default());
+         other.set(&[]);
+         lan.answer(OLD, Some(MAC));
+         let phone = Phone {
+@@ -217,17 +213,14 @@ fn every_other_answer_saves_nothing() {
+             Stopped::Declined,
+         ),
+         (
+-            vec![error("403 Pairing rejected: blacklisted certificate detected")],
++            vec![error(
++                "403 Pairing rejected: blacklisted certificate detected",
++            )],
+             false,
+             false,
+             Stopped::Refused,
+         ),
+-        (
+-            vec![prompt(), accepted("")],
+-            false,
+-            true,
+-            Stopped::NoAnswer,
+-        ),
++        (vec![prompt(), accepted("")], false, true, Stopped::NoAnswer),
+         (vec![], true, false, Stopped::NoAnswer),
+     ] {
+         let room = Room::new(&replies, off);
+diff --git a/src/companion.rs b/src/companion.rs
+index bb9c4c8..ee22027 100644
+--- a/src/companion.rs
++++ b/src/companion.rs
+@@ -45,7 +45,8 @@ impl Companion {
+     /// Where its installer puts things, whether or not it is there.
+     #[cfg(windows)]
+     pub(crate) fn standard() -> Self {
+-        let programs = std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
++        let programs =
++            std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
+         Self::new(
+             crate::folders::shared()
+                 .unwrap_or_default()
+diff --git a/src/direct.rs b/src/direct.rs
+index c3ab3f5..aae2209 100644
+--- a/src/direct.rs
++++ b/src/direct.rs
+@@ -283,7 +283,9 @@ impl Socket {
+             return Err(Failure::Timeout);
+         }
+         let timer = self.timer.as_ref().ok_or(Failure::Unavailable)?;
+-        timer.send(Timer::Until(deadline)).map_err(|_| Failure::Timeout)?;
++        timer
++            .send(Timer::Until(deadline))
++            .map_err(|_| Failure::Timeout)?;
+         let result = f();
+         if timer.send(Timer::Idle).is_err() || Instant::now() >= deadline {
+             Err(Failure::Timeout)
+diff --git a/src/direct/tests.rs b/src/direct/tests.rs
+index fde0855..8b6a354 100644
+--- a/src/direct/tests.rs
++++ b/src/direct/tests.rs
+@@ -21,10 +21,7 @@ fn each_pairing_keeps_its_first_certificate() {
+     assert_eq!(webos.check_pin("one", vec![1]), Ok(()));
+     assert_eq!(webos.check_pin("one", vec![1]), Ok(()));
+     assert_eq!(webos.check_pin("two", vec![2]), Ok(()));
+-    assert_eq!(
+-        webos.check_pin("one", vec![2]),
+-        Err(Failure::Unavailable)
+-    );
++    assert_eq!(webos.check_pin("one", vec![2]), Err(Failure::Unavailable));
+     assert_eq!(webos.check_pin("one", vec![1]), Ok(()));
+ }
+ 
+diff --git a/src/folders.rs b/src/folders.rs
+index d8352cd..ed935fe 100644
+--- a/src/folders.rs
++++ b/src/folders.rs
+@@ -1,8 +1,6 @@
+ //! Windows' data folders. Ask Windows, because a launcher can override the environment.
+ use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
+-use windows_sys::Win32::UI::Shell::{
+-    SHGetFolderPathW, CSIDL_COMMON_APPDATA, CSIDL_LOCAL_APPDATA,
+-};
++use windows_sys::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_COMMON_APPDATA, CSIDL_LOCAL_APPDATA};
+ 
+ fn known(folder: u32) -> Option<PathBuf> {
+     let mut dir = [0u16; 260];
+diff --git a/src/recovery.rs b/src/recovery.rs
+index 4840dfc..fe696e6 100644
+--- a/src/recovery.rs
++++ b/src/recovery.rs
+@@ -197,7 +197,13 @@ impl<L: Lan, D: Direct> Connector for Dialer<L, D> {
+             return Err(Failure::Unavailable);
+         }
+         let moved = ip != saved.ip;
+-        let session = self.direct.open(&Pairing { ip, ..saved.clone() }, end);
++        let session = self.direct.open(
++            &Pairing {
++                ip,
++                ..saved.clone()
++            },
++            end,
++        );
+         if session.as_ref().err() == Some(&Failure::PairAgain) {
+             self.tvs.refuse(&saved.key);
+             self.stamp = self.tvs.stamp();
+diff --git a/src/recovery/tests.rs b/src/recovery/tests.rs
+index 9802911..5624918 100644
+--- a/src/recovery/tests.rs
++++ b/src/recovery/tests.rs
+@@ -154,7 +154,10 @@ fn only_webos_search_responses_can_supply_hints() {
+         let name = reply(&format!("DLNADeviceName.lge.com: {sent}\r\n{st}"));
+         assert_eq!(name.as_deref(), Some(shown));
+     }
+-    let long = reply(&format!("DLNADeviceName.lge.com: {}\r\n{st}", "x".repeat(900)));
++    let long = reply(&format!(
++        "DLNADeviceName.lge.com: {}\r\n{st}",
++        "x".repeat(900)
++    ));
+     assert_eq!(long.unwrap().len(), 48);
+ }
+ 
+@@ -338,12 +341,7 @@ esac
+ "#;
+     fs::write(&exe, code).unwrap();
+     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+-    let tvs = Tvs::new(
+-        f.folder.store(),
+-        Companion::new(json, exe),
+-        None,
+-        |_| {},
+-    );
++    let tvs = Tvs::new(f.folder.store(), Companion::new(json, exe), None, |_| {});
+     let mut tv = Backend::new(Dialer::with(tvs, f.lan.clone(), f.transport.clone()));
+     assert_eq!(tv.set(40, end()), Ok(()));
+     assert_eq!(tv.read(end()), Ok(40));
+diff --git a/src/store/tests.rs b/src/store/tests.rs
+index c7cf93a..2eb29a1 100644
+--- a/src/store/tests.rs
++++ b/src/store/tests.rs
+@@ -79,7 +79,10 @@ fn a_saved_tv_comes_back_and_its_key_is_not_readable_in_the_file() {
+     assert_eq!(folder.names(), ["TVs.json"]);
+ 
+     // Pairing again replaces the same TV, in the same place.
+-    assert_eq!(store.save("Den", &pairing("new-key", &[A])), Ok(den.clone()));
++    assert_eq!(
++        store.save("Den", &pairing("new-key", &[A])),
++        Ok(den.clone())
++    );
+     assert_eq!(store.list().unwrap()[0].id, den);
+     assert_eq!(key(&store, &den).as_deref(), Ok("new-key"));
+ 
+diff --git a/src/tests.rs b/src/tests.rs
+index 91d202a..ef91ffc 100644
+--- a/src/tests.rs
++++ b/src/tests.rs
+@@ -141,10 +141,7 @@ fi
+     fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
+     let t = Instant::now();
+     assert_eq!(
+-        backend::Tv::read(
+-            &mut tool(&exe),
+-            t + Duration::from_millis(80)
+-        ),
++        backend::Tv::read(&mut tool(&exe), t + Duration::from_millis(80)),
+         Err(Failure::Timeout)
+     );
+     assert!(t.elapsed() < Duration::from_secs(2));
+diff --git a/src/tvs.rs b/src/tvs.rs
+index 904b86c..c7fede0 100644
+--- a/src/tvs.rs
++++ b/src/tvs.rs
+@@ -110,7 +110,11 @@ fn find<'a>(list: &'a [Tv], id: &str) -> Option<&'a Tv> {
+     if let Some(tv) = same.next() {
+         return same.next().is_none().then_some(tv);
+     }
+-    let shares = |tv: &&Tv| tv.macs.iter().any(|mac| id.split('+').any(|m| m == hex(mac)));
++    let shares = |tv: &&Tv| {
++        tv.macs
++            .iter()
++            .any(|mac| id.split('+').any(|m| m == hex(mac)))
++    };
+     let mut close = list.iter().filter(shares);
+     let tv = close.next()?;
+     close.next().is_none().then_some(tv)
+diff --git a/src/tvs/tests.rs b/src/tvs/tests.rs
+index bc02263..2c28259 100644
+--- a/src/tvs/tests.rs
++++ b/src/tvs/tests.rs
+@@ -102,7 +102,10 @@ fn loaded(tvs: &Tvs) -> Result<String, Failure> {
+ fn nothing_remembered_uses_the_first_usable_tv() {
+     let (fake, tvs, _folder) = start(&[], None);
+     assert_eq!(tvs.list(), Ok(vec![]));
+-    assert_eq!((active(&tvs), loaded(&tvs)), (None, Err(Failure::NotPaired)));
++    assert_eq!(
++        (active(&tvs), loaded(&tvs)),
++        (None, Err(Failure::NotPaired))
++    );
+ 
+     // Shown, so that the window can offer to pair it.
+     fake.set(&[unpaired("Den", &[A])]);
+diff --git a/src/webos.rs b/src/webos.rs
+index e2408f9..0640d4e 100644
+--- a/src/webos.rs
++++ b/src/webos.rs
+@@ -83,9 +83,7 @@ pub(crate) fn pair(
+                     .map(str::to_owned)
+                     .ok_or(PairError::Failed);
+             }
+-            (Some("error"), Some(at)) if at.elapsed() < GAVE_UP => {
+-                return Err(PairError::Declined)
+-            }
++            (Some("error"), Some(at)) if at.elapsed() < GAVE_UP => return Err(PairError::Declined),
+             (Some("error"), Some(_)) => return Err(PairError::TimedOut),
+             (Some("error"), None) => return Err(PairError::Refused),
+             _ => return Err(PairError::Failed),
