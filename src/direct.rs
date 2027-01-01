@@ -382,8 +382,12 @@ impl Wire for Socket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Connector;
-    use std::time::Duration;
+    use crate::{
+        backend::Connector,
+        companion::{parse, Config},
+        recovery::{Lan, Seen},
+    };
+    use std::{cell::Cell, net::Ipv4Addr, path::Path, rc::Rc, time::Duration};
 
     #[test]
     #[ignore = "requires a paired, powered-on Device1 on this LAN"]
@@ -399,5 +403,98 @@ mod tests {
         session.model(deadline()).expect("model lookup");
         session.read(deadline()).expect("repeat read");
         assert!(!connector.changed());
+    }
+
+    // Reports when the search handed over an address, and which one.
+    type Found = Rc<Cell<Option<(Instant, Ipv4Addr)>>>;
+    struct Timed(WebOs, Found);
+    impl Direct for Timed {
+        type Session = Session<Socket>;
+        fn open(
+            &mut self,
+            tv: &Pairing,
+            deadline: Instant,
+        ) -> Result<Option<Self::Session>, Failure> {
+            self.1.set(Some((Instant::now(), tv.ip)));
+            self.0.open(tv, deadline)
+        }
+        fn check_peer(&self, tv: &Pairing, deadline: Instant) -> Result<(), Failure> {
+            self.0.check_peer(tv, deadline)
+        }
+    }
+
+    // Can hide the neighbor table, so only the network search finds a move.
+    struct Lookup {
+        cached: bool,
+    }
+    impl Lan for Lookup {
+        fn candidates(
+            &self,
+            saved: Ipv4Addr,
+            macs: &[[u8; 6]],
+            deadline: Instant,
+        ) -> Result<Vec<Ipv4Addr>, Failure> {
+            if self.cached {
+                Windows.candidates(saved, macs, deadline)
+            } else {
+                Ok(Vec::new())
+            }
+        }
+        fn probe(&self, ip: Ipv4Addr, reply: &Sender<Seen>) {
+            Windows.probe(ip, reply);
+        }
+        fn search(&self, saved: Ipv4Addr, deadline: Instant, reply: &Sender<Seen>) {
+            Windows.search(saved, deadline, reply);
+        }
+    }
+
+    // Only reads from the TV. Each run starts from the same settings copy, and
+    // a successful one corrects the address in that copy.
+    fn recover(path: &Path, raw: &str, cached: bool) -> Result<(u128, u128), String> {
+        std::fs::write(path, raw).map_err(|e| e.to_string())?;
+        let found = Found::default();
+        let direct = Timed(WebOs { certificate: None }, found.clone());
+        let lan = Lookup { cached };
+        let mut connector = recovery::Companion::with(path.to_owned(), lan, direct);
+        let start = Instant::now();
+        let session = connector.connect(start + Duration::from_secs(5));
+        let total = start.elapsed().as_millis();
+        let (at, ip) = found.get().ok_or("not found")?;
+        let mut session = session
+            .map_err(|e| format!("found, then {e:?}"))?
+            .ok_or("found, but no direct session")?;
+        session
+            .read(Instant::now() + Duration::from_secs(3))
+            .map_err(|e| format!("connected, but the read failed: {e:?}"))?;
+        let saved = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        match parse(&saved) {
+            Config::Paired(tv) if tv.ip == ip => Ok(((at - start).as_millis(), total)),
+            _ => Err("connected, but the address was not saved".into()),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires LGKEYS_TEST_CONFIG, a disposable Companion settings copy"]
+    fn finds_the_tv_from_a_settings_copy() {
+        let path = PathBuf::from(std::env::var_os("LGKEYS_TEST_CONFIG").expect("no copy"));
+        let real = config_path().and_then(|p| p.canonicalize().ok());
+        let copy = path.canonicalize().expect("no settings copy");
+        assert!(Some(copy) != real, "never use the real file");
+        let raw = std::fs::read_to_string(&path).expect("unreadable settings copy");
+        let mut failed = 0;
+        for cached in [true, false] {
+            for _ in 0..5 {
+                match recover(&path, &raw, cached) {
+                    Ok((found, ready)) => {
+                        println!("cached {cached}: found {found} ms, connected {ready} ms");
+                    }
+                    Err(why) => {
+                        failed += 1;
+                        println!("cached {cached}: FAILED, {why}");
+                    }
+                }
+            }
+        }
+        assert_eq!(failed, 0);
     }
 }
