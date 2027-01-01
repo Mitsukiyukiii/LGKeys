@@ -52,6 +52,60 @@ function Invoke-OneLiner([string] $Shell, [string] $Page) {
     @{ Code = $LASTEXITCODE; Output = $output -replace '\s+', ' ' }
 }
 
+Add-Type -Namespace Wizard -Name Native -MemberDefinition @"
+public delegate bool EnumProc(IntPtr h, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+[DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc p, IntPtr l);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder s);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, string s);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+public static IntPtr Child(IntPtr parent, string cls, string text) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(parent, (h, l) => {
+        if (!IsWindowVisible(h)) return true;
+        var name = new System.Text.StringBuilder(256); GetClassNameW(h, name, 256);
+        var value = new System.Text.StringBuilder(512); SendMessageW(h, 0x0D, (IntPtr)512, value);
+        if (name.ToString().IndexOf(cls) < 0) return true;
+        if (text != null && !value.ToString().Replace("&", "").StartsWith(text)) return true;
+        found = h; return false;
+    }, IntPtr.Zero);
+    return found;
+}
+"@
+
+# Waits for a visible control in the wizard, or in another dialog, and returns it.
+function Wait-Control([string] $Class, [string] $Text, [string] $Window = 'TWizardForm') {
+    for ($i = 0; $i -lt 100; $i++) {
+        $parent = [Wizard.Native]::FindWindowW($Window, [NullString]::Value)
+        if ($parent -ne [IntPtr]::Zero) {
+            $wanted = if ($Text) { $Text } else { [NullString]::Value }
+            $control = [Wizard.Native]::Child($parent, $Class, $wanted)
+            if ($control -ne [IntPtr]::Zero) { return $control }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "The wizard did not show $Class '$Text'"
+}
+function Push-Button([string] $Text, [string] $Window = 'TWizardForm') {
+    $button = Wait-Control 'Button' $Text $Window
+    [void][Wizard.Native]::PostMessageW($button, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK
+    Start-Sleep -Milliseconds 700
+}
+function Start-Wizard([string] $Shell) {
+    $script:log = Join-Path $env:RUNNER_TEMP "wizard-$([guid]::NewGuid()).txt"
+    $p = Start-Process $Shell '-NoProfile', '-Command', "`"irm $base/good.ps1 | iex`"" -PassThru -RedirectStandardOutput $script:log
+    $null = $p.Handle # Keeps the exit code readable.
+    $p
+}
+function Wait-Wizard($Process, [string] $Expected) {
+    if (-not $Process.WaitForExit(60000)) { throw 'The one-liner did not finish' }
+    $text = [IO.File]::ReadAllText($script:log)
+    Assert ($Process.ExitCode -eq 0 -and $text -match $Expected) "Wizard run gave $($Process.ExitCode): $text"
+    Assert (-not (Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'LGKeys-install-*')) 'The wizard run left its download behind'
+}
+
 $app = Join-Path $env:LOCALAPPDATA 'Programs\LGKeys'
 try {
     $refusals = @{ 'changed.ps1' = 'does not match'; 'missing.ps1' = '404'; 'unreleased.ps1' = 'not been released' }
@@ -63,9 +117,31 @@ try {
         }
     }
 
-    # The second run upgrades the copy that the first one left open.
+    # Cancelling the wizard installs nothing.
+    $p = Start-Wizard 'powershell'
+    Push-Button 'Next'
+    Push-Button 'Cancel'
+    Push-Button 'Yes' '#32770'
+    Wait-Wizard $p 'cancelled'
+    Assert (-not (Test-Path $app)) 'A cancelled wizard installed LGKeys'
+
+    # Choose another folder, then go through to the end, which opens LGKeys.
+    $app = Join-Path $env:RUNNER_TEMP 'Chosen folder\LGKeys'
+    $p = Start-Wizard 'pwsh'
+    Push-Button 'Next'
+    [void][Wizard.Native]::SendMessageW((Wait-Control 'Edit'), 0x0C, [IntPtr]::Zero, $app) # WM_SETTEXT
+    Push-Button 'Next'
+    Push-Button 'Next'
+    Push-Button 'Install'
+    Push-Button 'Finish'
+    Wait-Wizard $p 'Setup finished'
+    Wait-Panel $true
+    Assert ((Get-Process LGKeys).Path -eq "$app\LGKeys.exe") "Wrong folder: $((Get-Process LGKeys).Path)"
+
+    # Silent runs upgrade the open copy where it is.
+    $env:LGKEYS_SILENT = 1
     foreach ($shell in 'powershell', 'pwsh') {
-        $before = @(Get-Process LGKeys -ErrorAction SilentlyContinue).Id
+        $before = @(Get-Process LGKeys).Id
         $run = Invoke-OneLiner $shell 'good.ps1'
         Assert ($run.Code -eq 0) "$shell install gave $($run.Code): $($run.Output)"
         Wait-Panel $true

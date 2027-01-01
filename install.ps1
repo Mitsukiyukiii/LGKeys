@@ -1,6 +1,7 @@
 # Installs LGKeys for the current user. No administrator access is needed.
 #   irm https://raw.githubusercontent.com/Mitsukiyukiii/LGKeys/main/install.ps1 | iex
-# It downloads the installer from GitHub Releases, checks its SHA-256 and runs it.
+# It downloads the installer from GitHub Releases, checks its SHA-256 and opens it.
+# To install with the default choices and no wizard, run $env:LGKEYS_SILENT = 1 first.
 # Uninstall from Settings > Apps > Installed apps.
 & {
     $ErrorActionPreference = 'Stop'
@@ -27,15 +28,19 @@
             throw 'The download does not match the expected SHA-256, so it was not run.'
         }
 
-        Write-Host 'Installing...'
-        try { $process = Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru }
+        $options = @{ FilePath = $setup; PassThru = $true }
+        if ($env:LGKEYS_SILENT) { $options.ArgumentList = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" }
+        else { Write-Host "Opening the LGKeys setup wizard..." }
+        try { $process = Start-Process @options }
         catch {
             throw "Windows did not run the installer: $($_.Exception.Message) LGKeys is not signed, so Smart App Control blocks it where that is on."
         }
         $process.WaitForExit()
+        if ($process.ExitCode -in 2, 5) { Write-Host "Setup was cancelled."; return }
         if ($process.ExitCode) { throw "The installer stopped with code $($process.ExitCode). If LGKeys is open, exit it and try again." }
     }
     finally { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    if (-not $env:LGKEYS_SILENT) { Write-Host "Setup finished."; return } # The wizard offers to open LGKeys.
 
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F7A4944C-8782-41A7-97B2-02B660D28CAD}_is1'
     $app = Join-Path (Get-ItemProperty $key).InstallLocation 'LGKeys.exe'
