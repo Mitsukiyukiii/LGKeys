@@ -279,7 +279,7 @@ fn only_the_chosen_tv_is_asked_even_after_it_moved() {
 
     // A TV from the list, whose key was refused, at a new address.
     let hall = tv("Hall", &[MAC, OTHER]);
-    room.other.set(&[hall.clone()]);
+    room.other.set(std::slice::from_ref(&hall));
     room.tvs.refuse("theirs");
     assert_eq!(room.tvs.load().err(), Some(Failure::PairAgain));
     room.lan.answer(NEW, Some(OTHER));

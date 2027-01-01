@@ -33,13 +33,6 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: companion-${{ github.run_id }}
-          restore-keys: companion-
       - name: Compile and test
         shell: pwsh
         run: |
@@ -47,8 +40,7 @@ jobs:
           rustup default stable
           Remove-Item -Recurse -Force ci-companion -ErrorAction SilentlyContinue
           New-Item -ItemType Directory ci-companion | Out-Null
-          # The cache may hold a program built from an older commit.
-          Remove-Item target/release/LGKeys.exe, target/screens -Recurse -Force -ErrorAction SilentlyContinue
+
           function Step($name, [string[]] $a) {
             $t = Get-Date
             $log = & cargo @a 2>&1 | ForEach-Object { "$_" }

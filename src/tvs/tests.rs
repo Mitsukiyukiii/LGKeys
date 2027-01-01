@@ -136,7 +136,7 @@ fn a_choice_survives_a_new_order_name_or_address() {
 #[test]
 fn a_missing_or_unclear_choice_never_becomes_another_tv() {
     let (den, hall) = (tv("Den", &[A]), tv("Hall", &[B]));
-    let (fake, tvs, _folder) = start(&[den.clone()], Some(&hall));
+    let (fake, tvs, _folder) = start(std::slice::from_ref(&den), Some(&hall));
     assert_eq!((active(&tvs), loaded(&tvs)), (None, Err(Failure::TvGone)));
     fake.set(&[den.clone(), unpaired("Hall", &[B])]);
     assert_eq!(loaded(&tvs), Err(Failure::NotPaired));

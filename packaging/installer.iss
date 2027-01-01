@@ -61,7 +61,8 @@ const
   TVsFolder = '{localappdata}\LGKeys'; { Also in src/win/mod.rs. }
 
 var
-  SettingsPage: TInputDirWizardPage;
+  SettingsPage: TWizardPage;
+  SettingsEdit: TNewEdit;
   CompanionPage: TInputOptionWizardPage;
   OldSettings: String;
   MoveSignIn, CompanionTried: Boolean;
@@ -93,7 +94,7 @@ end;
 
 function ChosenSettingsFolder: String;
 begin
-  Result := RemoveBackslashUnlessRoot(SettingsPage.Values[0]);
+  Result := RemoveBackslashUnlessRoot(SettingsEdit.Text);
 end;
 
 { Never overwrites a settings file or removes the old one. }
@@ -121,23 +122,44 @@ begin
     SuppressibleMsgBox('/SETTINGSDIR needs a full path.', mbError, MB_OK, IDOK);
 end;
 
-function AllowNext(Page: TWizardPage): Boolean;
+procedure BrowseSettings(Sender: TObject);
+var
+  Folder: String;
 begin
-  Result := True;
+  Folder := SettingsEdit.Text;
+  if BrowseForFolder('Choose a folder for the LGKeys settings.', Folder, True) then
+    SettingsEdit.Text := Folder;
+end;
+
+{ Setup's own folder page refuses a saved folder on a drive that is away. }
+procedure CreateSettingsPage;
+var
+  Words: TNewStaticText;
+  Browse: TNewButton;
+begin
+  SettingsPage := CreateCustomPage(wpSelectDir, 'Choose Settings Folder', 'Where should LGKeys save its settings?');
+  Words := TNewStaticText.Create(SettingsPage);
+  Words.Parent := SettingsPage.Surface;
+  Words.Caption := 'The file is called "' + SettingsFile + '".';
+  Browse := TNewButton.Create(SettingsPage);
+  Browse.Parent := SettingsPage.Surface;
+  Browse.Caption := WizardForm.DirBrowseButton.Caption;
+  Browse.Width := WizardForm.DirBrowseButton.Width;
+  Browse.Height := WizardForm.DirBrowseButton.Height;
+  Browse.Left := SettingsPage.SurfaceWidth - Browse.Width;
+  Browse.Top := Words.Top + Words.Height + ScaleY(12);
+  Browse.OnClick := @BrowseSettings;
+  SettingsEdit := TNewEdit.Create(SettingsPage);
+  SettingsEdit.Parent := SettingsPage.Surface;
+  SettingsEdit.Width := Browse.Left - ScaleX(10);
+  SettingsEdit.Top := Browse.Top + (Browse.Height - SettingsEdit.Height) div 2;
+  SettingsEdit.Text := ExpandConstant('{param:SETTINGSDIR|' + OldSettings + '}');
 end;
 
 procedure InitializeWizard;
 begin
   OldSettings := SavedSettingsFolder;
-  SettingsPage := CreateInputDirPage(wpSelectDir, 'Choose Settings Folder',
-    'Where should LGKeys save its settings?',
-    'The file is called "' + SettingsFile + '".',
-    False, 'LGKeys');
-  SettingsPage.Add('');
-  { Setup's own check refuses a saved folder on a drive that is away. NextButtonClick
-    below does the checking. }
-  SettingsPage.OnNextButtonClick := @AllowNext;
-  SettingsPage.Values[0] := ExpandConstant('{param:SETTINGSDIR|' + OldSettings + '}');
+  CreateSettingsPage;
   CompanionPage := CreateInputOptionPage(wpSelectTasks, 'LGTV Companion (Optional)',
     'LGKeys works without it.',
     'A separate app by Jörgen Persson. It turns your TV on and off with your PC, and lets LGKeys control older TVs.' + #13#10#13#10 +

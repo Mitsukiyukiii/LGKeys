@@ -28,6 +28,7 @@ function Invoke-Setup([string[]] $Options) {
 }
 function Install-Quietly([string[]] $Options, [string] $Folder = $app) {
     $code = Invoke-Setup $Options
+    if ($code -ne 0) { Get-Content $log -Tail 25 | Write-Host }
     Assert ($code -eq 0) "Setup exited with code $code"
     Assert (Test-Path "$Folder\LGKeys.exe") "LGKeys was not installed in $Folder"
 }

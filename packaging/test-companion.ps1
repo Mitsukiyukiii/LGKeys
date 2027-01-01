@@ -29,7 +29,7 @@ Assert (Test-Path $winget) 'winget is not on this machine'
 # Leftovers of an earlier test must not count here.
 Remove-Item $own -Recurse -ErrorAction SilentlyContinue
 
-Install-Quietly @()
+Install-Quietly @("/DIR=`"$app`"")
 Assert ((Get-Companion) -eq 'none') 'A silent install added LGTV Companion without being asked'
 Uninstall-Quietly
 Write-Output 'PASS silent: LGKeys installed, Companion left out'
