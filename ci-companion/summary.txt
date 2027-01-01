@@ -1,7 +1,7 @@
-commit 72a262339b512df7aa3d27bf608e9667589df445676cb6e10b3355795c9dfc89
-FAIL fmt
+commit aa88bb15745e90c7870587ef70579bc327fa1e9c27df41db934b61c6c0a4ed06
+pass fmt
 FAIL clippy
-FAIL test
+pass test
 pass build
 pass setup-build
 FAIL setup
