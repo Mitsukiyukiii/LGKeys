@@ -58,7 +58,13 @@ fn draw_all() {
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
-        ("not-responding", false, Status::Failed(Failure::Timeout), 0, 0),
+        (
+            "not-responding",
+            false,
+            Status::Failed(Failure::Timeout),
+            0,
+            0,
+        ),
         ("disconnected", false, Status::Disconnected, 1, 1),
         ("settings-dark", false, Status::Ready, 1, 0),
         ("settings-light", true, Status::Ready, 1, 0),
