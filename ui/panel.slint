@@ -5,7 +5,7 @@ import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
 import { Look, Label, Press, Action, Choice, Dropdown, Link, TvOption, Toggle, Tab, Heading, Row } from "./parts.slint";
 import { AddTv, AddStep, FoundTv } from "./add-tv.slint";
 
-import { HotkeysTab, HotkeyView } from "./shortcuts.slint";
+import { Amount, HotkeysTab, HotkeyView } from "./shortcuts.slint";
 
 export { Look, HotkeyView, TvOption, AddStep, FoundTv }
 
@@ -70,10 +70,11 @@ component Shade inherits Press {
     }
 }
 
-// Drags move by 1, or by 10 with snap on. Holding Shift does the opposite.
+// Shift temporarily reverses the snap setting while dragging.
 component Dimmer {
     in property <bool> enabled: true;
     in property <bool> snap;
+    in property <int> increment: 10;
     in property <int> level;
     in property <bool> known;
     callback nudge(int);
@@ -108,8 +109,12 @@ component Dimmer {
         }
     }
 
-    pure function at(position: length, step: int) -> int {
-        return round(clamp((position - root.start) / root.span, 0, 1) * 100 / step) * step;
+    pure function nearest(value: float, step: int) -> int {
+        // The final interval can be shorter, such as 98 to 100 for a step of 7.
+        if (value >= (floor(100 / step) * step + 100) / 2) {
+            return 100;
+        }
+        return round(value / step) * step;
     }
 
     function slide(to: int) {
@@ -152,11 +157,14 @@ component Dimmer {
         }
     }
 
-    for i in 11: Rectangle {
-        x: root.start + root.span * i / 10 - 1px;
+    property <int> tick: root.snap && root.increment > 1 ? root.increment : 10;
+    for i in (ceil(100 / root.tick) + 1): Rectangle {
+        property <int> mark: min(i * root.tick, 100);
+        property <bool> major: root.tick >= 5 || mod(self.mark, 10) == 0;
+        x: root.start + root.span * self.mark / 100 - self.width / 2;
         y: (parent.height - self.height) / 2;
-        width: 2px;
-        height: 12px;
+        width: self.major ? 2px : 1px;
+        height: self.major ? 12px : 8px;
         background: Look.control;
     }
 
@@ -211,7 +219,8 @@ component Dimmer {
                 root.sliding = abs((self.mouse-x - root.down-at) / 1px) > 2;
             }
             if (root.held && root.sliding && event.kind != PointerEventKind.cancel) {
-                root.slide(root.at(self.mouse-x + root.grip, root.snap != event.modifiers.shift ? 10 : 1));
+                root.slide(root.nearest(clamp((self.mouse-x + root.grip - root.start) / root.span, 0, 1) * 100,
+                    root.snap != event.modifiers.shift ? root.increment : 1));
             }
             if (root.held && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
                 root.held = false;
@@ -257,6 +266,7 @@ export component PanelWindow inherits Window {
     in property <bool> at-sign-in;
     in property <string> version;
     in property <bool> snap;
+    in property <int> increment: 10;
     // 0 system, 1 light, 2 dark
     in property <int> appearance;
     // 0 closed, 1 Settings, 2 Advanced
@@ -281,6 +291,7 @@ export component PanelWindow inherits Window {
     callback export-file();
     callback import-file();
     callback toggle-snap();
+    callback change-increment(int);
     callback search-tvs();
     callback look-up-tv(string);
     callback pair-tv(int);
@@ -460,6 +471,7 @@ export component PanelWindow inherits Window {
             level: root.level;
             known: root.known;
             snap: root.snap;
+            increment: root.increment;
             enabled: !root.offline && !root.setup;
             opacity: self.enabled ? 1 : 0.4;
             nudge(level) => {
@@ -587,13 +599,29 @@ export component PanelWindow inherits Window {
                 }
 
                 Row {
-                    label: "Snap slider to 10s";
+                    label: "Snap slider";
 
-                    Toggle {
-                        label: "Snap slider to 10s";
-                        on: root.snap;
-                        clicked => {
-                            root.toggle-snap();
+                    HorizontalLayout {
+                        spacing: 12px;
+                        if root.snap: Label {
+                            text: "Step";
+                            color: Look.mute;
+                        }
+                        if root.snap: Amount {
+                            buttons: false;
+                            label: "Snap increment, 1 to 100";
+                            minimum: 1;
+                            value: root.increment;
+                            change(step) => {
+                                root.change-increment(step);
+                            }
+                        }
+                        Toggle {
+                            label: "Snap slider";
+                            on: root.snap;
+                            clicked => {
+                                root.toggle-snap();
+                            }
                         }
                     }
                 }

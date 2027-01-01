@@ -24,6 +24,7 @@ Unfinished work happens on the [`dev` branch](https://github.com/Mitsukiyukiii/L
 Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
 - Drag the slider, or click a shade. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
+- In **Settings → App**, turn on **Snap slider** and type a step from 1 to 100. It starts at 10. Hold **Shift** while dragging to temporarily reverse snapping. Both ends of the slider stay reachable, and the hotkeys keep their own steps.
 - **Advanced** lists what is planned. None of it works yet.
 - **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
 - Close the window or press **Esc** to keep the hotkeys running. Click the TV icon in the system tray to reopen it.

@@ -28,6 +28,55 @@ fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
     }
 }
 
+fn check_snap(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
+    let weak = ui.as_weak();
+    ui.on_toggle_snap(move || {
+        let ui = weak.unwrap();
+        ui.set_snap(!ui.get_snap());
+    });
+    let weak = ui.as_weak();
+    ui.on_change_increment(move |n| weak.unwrap().set_increment(n));
+    let level = Rc::new(Cell::new(None));
+    let result = level.clone();
+    ui.on_nudge(move |n| result.set(Some(n)));
+    // The same position moves freely or to the chosen step.
+    for (step, at, expected) in [
+        (10, 66., 70),
+        (7, 66., 63),
+        (7, 98.5, 98),
+        (7, 99.5, 100),
+        (30, 94., 90),
+        (30, 96., 100),
+        (100, 30., 0),
+        (1, 66., 66),
+    ] {
+        ui.set_increment(step);
+        let start = 28. + (824. - 60.) / 22.;
+        let x = start + (880. - 2. * start) * at / 100.;
+        click(window, x, 216.);
+        assert_eq!(level.take(), Some(expected), "step {step}, position {at}");
+    }
+    ui.set_increment(7);
+    click(window, 398., 563.);
+    assert!(!ui.get_snap());
+    click(window, 561., 216.);
+    assert_eq!(level.take(), Some(66));
+    click(window, 398., 563.);
+    assert!(ui.get_snap());
+    assert_eq!(ui.get_increment(), 7);
+    click(window, 340., 563.);
+    for key in ["2", "5", "0"] {
+        for event in [
+            WindowEvent::KeyPressed { text: key.into() },
+            WindowEvent::KeyReleased { text: key.into() },
+        ] {
+            window.dispatch_event_with_result(event).unwrap();
+        }
+    }
+    // 25 is accepted. Typing an extra zero must not set a step of 250.
+    assert_eq!(ui.get_increment(), 25);
+}
+
 fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
     let chosen = Rc::new(Cell::new(None));
     let result = chosen.clone();
@@ -156,6 +205,7 @@ fn draw_all() {
         ),
         ("disconnected", false, Status::Disconnected, 1, 1),
         ("settings-dark", false, Status::Ready, 1, 0),
+        ("snap", false, Status::Ready, 1, 0),
         ("settings-light", true, Status::Ready, 1, 0),
         ("settings-tv", false, Status::Ready, 1, 1),
         ("hotkeys-dark", false, Status::Ready, 1, 2),
@@ -191,6 +241,8 @@ fn draw_all() {
         }
         p.status = state;
         ui.set_setup(p.help().is_some());
+        ui.set_snap(name == "snap");
+        ui.set_increment(if name == "snap" { 7 } else { 10 });
         ui.set_first_tv(name == "first-tv");
         ui.set_paired_with(
             if name == "repair-companion" {
@@ -273,6 +325,8 @@ fn draw_all() {
             assert_eq!((ui.get_section(), ui.get_tab()), (1, 1));
         } else if name == "settings-tv" {
             check_tv_controls(&ui, &window);
+        } else if name == "snap" {
+            check_snap(&ui, &window);
         }
     }
 }

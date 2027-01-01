@@ -71,15 +71,16 @@ component Nudge inherits Press {
     }
 }
 
-// A number to type, with buttons that move it by 5.
-component Amount {
+// A number to type, with optional buttons that move it by 5.
+export component Amount {
     in property <int> value;
     in property <int> minimum;
+    in property <bool> buttons: true;
     // Changes with the hotkey, so half-typed text does not carry over.
     in property <int> owner;
     in property <string> label;
     callback change(int);
-    width: 140px;
+    width: root.buttons ? 140px : 52px;
     height: 32px;
 
     function show() {
@@ -96,7 +97,7 @@ component Amount {
         root.show();
     }
 
-    Nudge {
+    if root.buttons: Nudge {
         x: 0;
         text: "−";
         label: "Lower by 5";
@@ -107,7 +108,7 @@ component Amount {
     }
 
     Rectangle {
-        x: 44px;
+        x: root.buttons ? 44px : 0px;
         width: 52px;
         border-radius: 3px;
         border-width: input.has-focus ? 2px : 1px;
@@ -129,7 +130,8 @@ component Amount {
             accessible-label: root.label;
             accessible-value: self.text;
             edited => {
-                if (self.text.is-float() && self.text.to-float() >= root.minimum && self.text.to-float() <= 100) {
+                if (self.text.is-float() && self.text.to-float() >= root.minimum && self.text.to-float() <= 100
+                    && floor(self.text.to-float()) == self.text.to-float()) {
                     root.change(round(self.text.to-float()));
                 }
             }
@@ -146,7 +148,7 @@ component Amount {
         }
     }
 
-    Nudge {
+    if root.buttons: Nudge {
         x: 100px;
         text: "+";
         label: "Raise by 5";

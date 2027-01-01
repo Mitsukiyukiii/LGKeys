@@ -228,6 +228,7 @@ impl App {
         let choices = self.store.get();
         self.ui.set_appearance(choices.appearance as i32);
         self.ui.set_snap(choices.snap);
+        self.ui.set_increment(choices.increment.into());
         self.look(settings::light(choices.appearance));
     }
 
@@ -514,6 +515,13 @@ impl App {
                 let mut choices = self.store.get();
                 choices.snap = !choices.snap;
                 self.use_settings(choices, "");
+            });
+            ui.on_change_increment(|step| {
+                let mut choices = self.store.get();
+                if (1..=100).contains(&step) && step != i32::from(choices.increment) {
+                    choices.increment = step as u8;
+                    self.use_settings(choices, "");
+                }
             });
             ui.on_open_companion_page(|| {
                 browse(w!("https://github.com/JPersson77/LGTVCompanion"));

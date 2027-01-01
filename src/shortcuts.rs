@@ -210,6 +210,7 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     pub appearance: Appearance,
     pub snap: bool,
+    pub increment: u8,
 }
 
 impl Default for Settings {
@@ -218,6 +219,7 @@ impl Default for Settings {
             hotkeys: defaults(),
             appearance: Appearance::default(),
             snap: false,
+            increment: 10,
         }
     }
 }
@@ -247,6 +249,7 @@ pub fn to_json(settings: &Settings) -> String {
         format: FORMAT,
         appearance: appearance,
         snapSlider: settings.snap,
+        snapIncrement: settings.increment,
     };
     root["profiles"] = vec![profile].into();
     json::stringify_pretty(root, 2)
@@ -281,6 +284,15 @@ pub fn from_json(text: &str, base: &Settings) -> Result<Settings, String> {
             .as_bool()
             .ok_or("The slider choice in this file isn’t true or false.")?,
     };
+    let increment = match &root["snapIncrement"] {
+        // Older files with snapping enabled always used a step of ten.
+        JsonValue::Null if root["snapSlider"].as_bool() == Some(true) => 10,
+        JsonValue::Null => base.increment,
+        v => v
+            .as_u8()
+            .filter(|n| (1..=100).contains(n))
+            .ok_or("The slider step should be a whole number from 1 to 100.")?,
+    };
     if root["profiles"].len() != 1 {
         return Err("This file should hold one set of hotkeys.".into());
     }
@@ -311,6 +323,7 @@ pub fn from_json(text: &str, base: &Settings) -> Result<Settings, String> {
         hotkeys,
         appearance,
         snap,
+        increment,
     })
 }
 
@@ -351,6 +364,7 @@ mod tests {
                 hotkeys,
                 appearance,
                 snap: true,
+                increment: 7,
             };
             let text = format!("\u{feff}{}", to_json(&settings));
             assert_eq!(from_json(&text, &Settings::default()), Ok(settings));
@@ -362,12 +376,30 @@ mod tests {
         let base = Settings {
             appearance: Appearance::Dark,
             snap: true,
+            increment: 25,
             ..Default::default()
         };
         let mut root = json::parse(&to_json(&Settings::default())).unwrap();
         root.remove("appearance");
         root.remove("snapSlider");
+        root.remove("snapIncrement");
         assert_eq!(from_json(&root.dump(), &base), Ok(base));
+        root["snapSlider"] = true.into();
+        assert_eq!(from_json(&root.dump(), &base).unwrap().increment, 10);
+    }
+
+    #[test]
+    fn turning_snap_off_keeps_the_step_in_exports() {
+        for increment in 1..=100 {
+            let settings = Settings {
+                increment,
+                ..Default::default()
+            };
+            assert_eq!(
+                from_json(&to_json(&settings), &Settings::default()),
+                Ok(settings)
+            );
+        }
     }
 
     #[test]
@@ -376,7 +408,14 @@ mod tests {
         let names: Vec<_> = root.entries().map(|(name, _)| name).collect();
         assert_eq!(
             names,
-            ["app", "format", "appearance", "snapSlider", "profiles"]
+            [
+                "app",
+                "format",
+                "appearance",
+                "snapSlider",
+                "snapIncrement",
+                "profiles"
+            ]
         );
         assert_eq!(root["profiles"][0].len(), 2);
         assert!(root["profiles"][0]["hotkeys"]
@@ -435,6 +474,10 @@ mod tests {
             ("\"format\": 1", "\"format\": \"1\""),
             ("\"dark\"", "\"pink\""),
             ("\"snapSlider\": false", "\"snapSlider\": 1"),
+            ("\"snapIncrement\": 10", "\"snapIncrement\": 0"),
+            ("\"snapIncrement\": 10", "\"snapIncrement\": 101"),
+            ("\"snapIncrement\": 10", "\"snapIncrement\": 2.5"),
+            ("\"snapIncrement\": 10", "\"snapIncrement\": \"7\""),
             ("\"set\": 30", "\"set\": 101"),
             ("\"set\": 30", "\"set\": -1"),
             ("\"set\": 30", "\"set\": 30.5"),

@@ -211,6 +211,7 @@ mod tests {
     fn snapping() -> Settings {
         Settings {
             snap: true,
+            increment: 7,
             ..Default::default()
         }
     }
