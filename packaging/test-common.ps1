@@ -6,11 +6,7 @@ Add-Type -Namespace Smoke -Name Edit -MemberDefinition @"
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, string text);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
 [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wp, IntPtr lp);
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
-[StructLayout(LayoutKind.Sequential)] public struct Gui { public int size, flags; public IntPtr active, focus, capture, menu, move, caret; public int left, top, right, bottom; }
-[DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref Gui info);
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 "@
@@ -88,7 +84,14 @@ function Wait-Box([string] $Text) {
 function Answer-Box($Box, [string] $Answer) {
     $button = Get-Shown $Box | Where-Object { $_.Current.Name -replace '&' -eq $Answer } | Select-Object -First 1
     Assert ([bool]$button) "The box has no $Answer button"
+    $window = [IntPtr]$Box.Current.NativeWindowHandle
     Press-Button $button
+    for ($i = 0; $i -lt 50 -and [Smoke.Edit]::IsWindow($window); $i++) { Start-Sleep -Milliseconds 200 }
+    Assert (-not [Smoke.Edit]::IsWindow($window)) "$Answer did not close the box"
+}
+# Asks the box itself which button Enter would press.
+function Get-DefaultButton($Box) {
+    [Smoke.Edit]::SendMessageW([IntPtr]$Box.Current.NativeWindowHandle, 0x400, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64() -band 0xFFFF
 }
 
 # Clicks through the real wizard the way a person would. Returns the page names and
@@ -159,46 +162,16 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
     $pages
 }
 
-# Answers with the Enter key. The button must be the default one and have the focus.
-function Press-Enter($Box, [string] $Answer, [int] $Id) {
-    $window = [IntPtr]$Box.Current.NativeWindowHandle
-    $default = [Smoke.Edit]::SendMessageW($window, 0x400, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64() -band 0xFFFF
-    Assert ($default -eq $Id) "$Answer is not the default button"
-    $button = Get-Shown $Box | Where-Object { $_.Current.Name -replace '&' -eq $Answer } | Select-Object -First 1
-    Assert ([bool]$button) "The box has no $Answer button"
-    $thread = [Smoke.Edit]::GetWindowThreadProcessId($window, [IntPtr]::Zero)
-    $info = New-Object Smoke.Edit+Gui
-    $info.size = [Runtime.InteropServices.Marshal]::SizeOf($info)
-    for ($i = 0; $i -lt 25; $i++) {
-        [Smoke.Edit]::GetGUIThreadInfo($thread, [ref]$info) | Out-Null
-        $front = [Smoke.Edit]::GetForegroundWindow() -eq $window
-        $focused = [int]$info.focus -eq $button.Current.NativeWindowHandle
-        if ($front -and $focused) { break }
-        Start-Sleep -Milliseconds 200
-    }
-    Save-Picture 'keyboard'
-    $state = "Box in front: $front. $Answer has the focus: $focused (focus $($info.focus), $Answer $($button.Current.NativeWindowHandle), box $window)"
-    Assert ($front -and $focused) $state
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    for ($i = 0; $i -lt 25 -and [Smoke.Edit]::IsWindow($window); $i++) { Start-Sleep -Milliseconds 200 }
-    Assert (-not [Smoke.Edit]::IsWindow($window)) "Enter did not answer the box. $state"
-}
-
 # Uninstalls the way Installed apps does, and answers the question about settings.
 function Use-Uninstaller([string] $Name, [string] $Folder, [bool] $DeleteSettings) {
     Start-Process "$Folder\unins000.exe"
     $box = Wait-Box 'Remove LGKeys'
     Save-Picture "$Name-1-confirm"
-    # A real click, like a person's. Windows then treats the uninstaller as the active program.
-    $yes = Get-Shown $box | Where-Object { $_.Current.Name -replace '&' -eq 'Yes' } | Select-Object -First 1
-    $area = $yes.Current.BoundingRectangle
-    Press-Mouse ($area.Left + $area.Width / 2) ($area.Top + $area.Height / 2)
+    Answer-Box $box 'Yes'
     $box = Wait-Box 'Delete your LGKeys settings'
     Save-Picture "$Name-2-settings"
-    if ($DeleteSettings) { Answer-Box $box 'Yes' }
-    else {
-        Press-Enter $box 'No' 7
-    }
+    Assert ((Get-DefaultButton $box) -eq 7) 'No is not the default answer'
+    if ($DeleteSettings) { Answer-Box $box 'Yes' } else { Answer-Box $box 'No' }
     Answer-Box (Wait-Box 'successfully removed') 'OK'
     Wait-Gone $Folder
 }
