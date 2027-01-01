@@ -7,14 +7,17 @@ LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and h
 
 **Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** LGKeys adapts parts of that project and needs it installed and paired with your TV. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
 
+Unfinished work happens on the [`dev` branch](https://github.com/Mitsukiyukiii/LGKeys/tree/dev) and may not work.
+
 ## Use
 
 Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
-- Drag the slider and release to apply, or click a shade. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
+- Drag the slider, or click a shade. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
+- **Advanced** lists what is planned. None of it works yet.
 - **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
 - Close the window or press **Esc** to keep the hotkeys running. Click the TV icon in the system tray to reopen it.
-- **Settings** has starting at sign-in, dark or light, a manual TV check and **Exit**, which releases the hotkeys. A shade marked **Shortcut in use** means another app has that hotkey.
+- **Settings** has starting at sign-in, appearance, slider snapping, the TV's details, **Disconnect** and **Exit**, which releases the hotkeys. A shade marked **Shortcut in use** means another app has that hotkey.
 - Sign-in startup is optional and uses the current executable path. Turn it off before moving or deleting the app. For a silent launch, use `LGKeys.exe --tray`.
 
 Hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For minimum brightness, press the key left of **1** without Shift.

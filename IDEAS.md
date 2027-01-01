@@ -34,7 +34,7 @@ Today LGKeys only controls OLED brightness and shows the TV model.
 
 ## Convenience
 
-- [ ] A redesigned dashboard with simple and advanced views
+- [ ] Advanced controls in the window
 - [ ] Custom hotkeys
 - [ ] Turn the screen off without powering down the TV
 - [ ] Profiles that switch by app or time of day
