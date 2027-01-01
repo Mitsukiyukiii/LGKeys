@@ -1,0 +1,14 @@
+Get-ItemProperty : Cannot find path 'HKCU:\Software\LGKeys' because it does not exist.
+At D:\a\LGKeys\LGKeys\.github\preview.ps1:89 char:45
++ ...  10s'; "snap saved: $((Get-ItemProperty HKCU:\Software\LGKeys).SnapSl ...
++                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (HKCU:\Software\LGKeys:String) [Get-ItemProperty], ItemNotFoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetItemPropertyCommand
+ 
+Exception calling "Invoke" with "0" argument(s): "Unrecognized error."
+At D:\a\LGKeys\LGKeys\.github\preview.ps1:51 char:62
++ ...        if ($o -is [Windows.Automation.InvokePattern]) { $o.Invoke() }
++                                                             ~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], MethodInvocationException
+    + FullyQualifiedErrorId : ElementNotEnabledException
+ 

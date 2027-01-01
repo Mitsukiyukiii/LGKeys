@@ -107,15 +107,13 @@ impl Store {
     fn explain(&self, problem: &Problem) -> String {
         let folder = self.folder.display();
         match problem {
-            Problem::Missing => format!(
-                "Can’t find {folder}. Changes won’t be saved."
-            ),
+            Problem::Missing => format!("Can’t find {folder}. Changes won’t be saved."),
             Problem::Unreadable => {
                 format!("Can’t open the settings in {folder}. Changes won’t be saved.")
             }
-            Problem::Damaged => format!(
-                "The settings in {folder} are damaged. Using the defaults."
-            ),
+            Problem::Damaged => {
+                format!("The settings in {folder} are damaged. Using the defaults.")
+            }
         }
     }
 
@@ -150,10 +148,7 @@ impl Store {
         .and_then(|()| fs::rename(&fresh, self.file()));
         result.map_err(|_| {
             let _ = fs::remove_file(&fresh);
-            format!(
-                "Couldn’t save to {}.",
-                self.folder.display()
-            )
+            format!("Couldn’t save to {}.", self.folder.display())
         })
     }
 

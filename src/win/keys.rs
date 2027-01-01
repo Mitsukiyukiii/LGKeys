@@ -261,12 +261,7 @@ impl App {
         }
         // Our own hotkeys would not reach the window as key presses.
         self.release_keys();
-        let hook = SetWindowsHookExW(
-            WH_KEYBOARD,
-            Some(caught),
-            null_mut(),
-            GetCurrentThreadId(),
-        );
+        let hook = SetWindowsHookExW(WH_KEYBOARD, Some(caught), null_mut(), GetCurrentThreadId());
         if hook.is_null() {
             self.hold_keys();
             return self.note("Windows wouldn’t let LGKeys listen for keys.", true);

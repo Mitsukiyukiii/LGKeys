@@ -1,0 +1,123 @@
+diff --git a/src/shortcuts.rs b/src/shortcuts.rs
+index 99aa688..68cd014 100644
+--- a/src/shortcuts.rs
++++ b/src/shortcuts.rs
+@@ -379,15 +379,32 @@ mod tests {
+             ["app", "format", "appearance", "snapSlider", "profiles"]
+         );
+         assert_eq!(root["profiles"][0].len(), 2);
+-        assert!(root["profiles"][0]["hotkeys"].members().all(|h| h.len() == 2));
++        assert!(root["profiles"][0]["hotkeys"]
++            .members()
++            .all(|h| h.len() == 2));
+     }
+ 
+     #[test]
+     fn unsuitable_keys_are_refused() {
+-        for bad in ["A", "Shift+1", "F5", "Ctrl+C", "Ctrl+Left", "Alt+F4", "Alt+Space"] {
++        for bad in [
++            "A",
++            "Shift+1",
++            "F5",
++            "Ctrl+C",
++            "Ctrl+Left",
++            "Alt+F4",
++            "Alt+Space",
++        ] {
+             assert!(combo(bad).check().is_err(), "{bad}");
+         }
+-        for good in ["F14", "Shift+F15", "Ctrl+1", "Alt+1", "Ctrl+Shift+C", "Win+F9"] {
++        for good in [
++            "F14",
++            "Shift+F15",
++            "Ctrl+1",
++            "Alt+1",
++            "Ctrl+Shift+C",
++            "Win+F9",
++        ] {
+             assert!(combo(good).check().is_ok(), "{good}");
+         }
+     }
+@@ -443,7 +460,10 @@ mod tests {
+             c.lines(&c.name())
+         };
+         assert_eq!(lines("Ctrl+Alt+3"), ("Ctrl Alt".into(), "3".into()));
+-        assert_eq!(lines("Ctrl+Alt+Shift+3"), ("Ctrl Alt".into(), "Shift 3".into()));
++        assert_eq!(
++            lines("Ctrl+Alt+Shift+3"),
++            ("Ctrl Alt".into(), "Shift 3".into())
++        );
+         assert_eq!(lines("F14"), (String::new(), "F14".into()));
+     }
+ }
+diff --git a/src/win/keys.rs b/src/win/keys.rs
+index 58e835a..87c74d2 100644
+--- a/src/win/keys.rs
++++ b/src/win/keys.rs
+@@ -261,12 +261,7 @@ impl App {
+         }
+         // Our own hotkeys would not reach the window as key presses.
+         self.release_keys();
+-        let hook = SetWindowsHookExW(
+-            WH_KEYBOARD,
+-            Some(caught),
+-            null_mut(),
+-            GetCurrentThreadId(),
+-        );
++        let hook = SetWindowsHookExW(WH_KEYBOARD, Some(caught), null_mut(), GetCurrentThreadId());
+         if hook.is_null() {
+             self.hold_keys();
+             return self.note("Windows wouldn’t let LGKeys listen for keys.", true);
+diff --git a/src/win/screens.rs b/src/win/screens.rs
+index 3d6cd29..7cae081 100644
+--- a/src/win/screens.rs
++++ b/src/win/screens.rs
+@@ -93,7 +93,11 @@ fn draw_all() {
+         p.finish(first.revision, Ok(40));
+         p.status = state;
+         let changed = name == "hotkeys-custom";
+-        let hotkeys = if changed { custom } else { shortcuts::defaults() };
++        let hotkeys = if changed {
++            custom
++        } else {
++            shortcuts::defaults()
++        };
+         ui.set_hotkeys(keys::views(&hotkeys, !(1 << 7)));
+         ui.set_hotkey(if changed { 4 } else { 7 });
+         ui.set_known(p.shown().is_some());
+diff --git a/src/win/store.rs b/src/win/store.rs
+index 15c6f00..a90a967 100644
+--- a/src/win/store.rs
++++ b/src/win/store.rs
+@@ -107,15 +107,13 @@ impl Store {
+     fn explain(&self, problem: &Problem) -> String {
+         let folder = self.folder.display();
+         match problem {
+-            Problem::Missing => format!(
+-                "Can’t find {folder}. Changes won’t be saved."
+-            ),
++            Problem::Missing => format!("Can’t find {folder}. Changes won’t be saved."),
+             Problem::Unreadable => {
+                 format!("Can’t open the settings in {folder}. Changes won’t be saved.")
+             }
+-            Problem::Damaged => format!(
+-                "The settings in {folder} are damaged. Using the defaults."
+-            ),
++            Problem::Damaged => {
++                format!("The settings in {folder} are damaged. Using the defaults.")
++            }
+         }
+     }
+ 
+@@ -150,10 +148,7 @@ impl Store {
+         .and_then(|()| fs::rename(&fresh, self.file()));
+         result.map_err(|_| {
+             let _ = fs::remove_file(&fresh);
+-            format!(
+-                "Couldn’t save to {}.",
+-                self.folder.display()
+-            )
++            format!("Couldn’t save to {}.", self.folder.display())
+         })
+     }
+ 

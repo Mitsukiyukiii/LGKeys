@@ -379,15 +379,32 @@ mod tests {
             ["app", "format", "appearance", "snapSlider", "profiles"]
         );
         assert_eq!(root["profiles"][0].len(), 2);
-        assert!(root["profiles"][0]["hotkeys"].members().all(|h| h.len() == 2));
+        assert!(root["profiles"][0]["hotkeys"]
+            .members()
+            .all(|h| h.len() == 2));
     }
 
     #[test]
     fn unsuitable_keys_are_refused() {
-        for bad in ["A", "Shift+1", "F5", "Ctrl+C", "Ctrl+Left", "Alt+F4", "Alt+Space"] {
+        for bad in [
+            "A",
+            "Shift+1",
+            "F5",
+            "Ctrl+C",
+            "Ctrl+Left",
+            "Alt+F4",
+            "Alt+Space",
+        ] {
             assert!(combo(bad).check().is_err(), "{bad}");
         }
-        for good in ["F14", "Shift+F15", "Ctrl+1", "Alt+1", "Ctrl+Shift+C", "Win+F9"] {
+        for good in [
+            "F14",
+            "Shift+F15",
+            "Ctrl+1",
+            "Alt+1",
+            "Ctrl+Shift+C",
+            "Win+F9",
+        ] {
             assert!(combo(good).check().is_ok(), "{good}");
         }
     }
@@ -443,7 +460,10 @@ mod tests {
             c.lines(&c.name())
         };
         assert_eq!(lines("Ctrl+Alt+3"), ("Ctrl Alt".into(), "3".into()));
-        assert_eq!(lines("Ctrl+Alt+Shift+3"), ("Ctrl Alt".into(), "Shift 3".into()));
+        assert_eq!(
+            lines("Ctrl+Alt+Shift+3"),
+            ("Ctrl Alt".into(), "Shift 3".into())
+        );
         assert_eq!(lines("F14"), (String::new(), "F14".into()));
     }
 }

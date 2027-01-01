@@ -1,0 +1,2 @@
+exit 0, 308 s
+    Finished `release` profile [optimized] target(s) in 5m 07s

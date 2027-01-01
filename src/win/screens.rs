@@ -93,7 +93,11 @@ fn draw_all() {
         p.finish(first.revision, Ok(40));
         p.status = state;
         let changed = name == "hotkeys-custom";
-        let hotkeys = if changed { custom } else { shortcuts::defaults() };
+        let hotkeys = if changed {
+            custom
+        } else {
+            shortcuts::defaults()
+        };
         ui.set_hotkeys(keys::views(&hotkeys, !(1 << 7)));
         ui.set_hotkey(if changed { 4 } else { 7 });
         ui.set_known(p.shown().is_some());
