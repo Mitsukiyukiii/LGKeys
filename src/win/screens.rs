@@ -92,17 +92,12 @@ fn draw_all() {
         let first = p.request(None);
         p.finish(first.revision, Ok(40));
         p.status = state;
-<<<<<<< HEAD
         let changed = name == "hotkeys-custom";
         let hotkeys = if changed { custom } else { shortcuts::defaults() };
         ui.set_hotkeys(keys::views(&hotkeys, !(1 << 7)));
         ui.set_hotkey(if changed { 4 } else { 7 });
-        ui.set_known(true);
-        ui.set_level(p.shown().unwrap().into());
-=======
         ui.set_known(p.shown().is_some());
         ui.set_level(p.shown().unwrap_or(0).into());
->>>>>>> origin/claude/project-thread-jylnaz
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());

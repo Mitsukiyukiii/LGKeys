@@ -24,11 +24,7 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
-<<<<<<< HEAD
-use ui::{HotkeyView, Look, PanelWindow};
-=======
-use ui::{Look, PanelWindow, TvOption};
->>>>>>> origin/claude/project-thread-jylnaz
+use ui::{HotkeyView, Look, PanelWindow, TvOption};
 
 mod keys;
 mod logo;
