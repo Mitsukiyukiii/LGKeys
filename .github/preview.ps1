@@ -66,7 +66,7 @@ $run = { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -
 Press 'Start when I sign in'; "run key: $(& $run)"
 Press 'Start when I sign in'; "run key: $(& $run)"
 Press 'TV connection'; Shot 'real-tv'
-Press 'Switch TV, Choose a TV'; Shot 'real-dropdown'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; Shot 'real-dropdown-closed'
+Press 'Switch TV, No TVs'; Shot 'real-dropdown'
 Press 'Disconnect'; Shot 'real-disconnected'; Press 'Reconnect'; Shot 'real-reconnecting'
 Press 'Advanced'; Shot 'real-advanced'; Press 'Settings'
 Press 'Settings'; Shot 'real-closed-settings'

@@ -24,6 +24,8 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
+#[cfg(test)]
+use ui::{AddStep, FoundTv};
 use ui::{HotkeyView, Look, PanelWindow, TvOption};
 
 mod keys;
@@ -44,7 +46,6 @@ const SHOW: u32 = WM_APP + 2;
 const RESULT: u32 = WM_APP + 3;
 // Posted by packaging/installer.iss. WM_CLOSE only hides the panel.
 const QUIT: u32 = WM_APP + 5;
-
 const COMMIT: usize = 1;
 const FRONT: usize = 2;
 // These match ui/panel.slint.
@@ -533,7 +534,6 @@ pub fn run() -> Result<(), String> {
             return Err("Could not start LGKeys.".into());
         }
         let ui = PanelWindow::new().map_err(|e| format!("Could not create the window: {e}"))?;
-
         ui.set_app_icon(picture(64, &logo::tile(64)));
         ui.set_name("LG TV".into());
         ui.set_model("Unknown".into());
