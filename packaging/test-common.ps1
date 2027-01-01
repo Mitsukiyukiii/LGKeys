@@ -159,7 +159,7 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
     $pages
 }
 
-# Answers with the Enter key. The button must be the default one.
+# Answers with the Enter key. The button must be the default one and have the focus.
 function Press-Enter($Box, [string] $Answer, [int] $Id) {
     $window = [IntPtr]$Box.Current.NativeWindowHandle
     $default = [Smoke.Edit]::SendMessageW($window, 0x400, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64() -band 0xFFFF
@@ -174,17 +174,11 @@ function Press-Enter($Box, [string] $Answer, [int] $Id) {
         $front = [Smoke.Edit]::GetForegroundWindow() -eq $window
         $focused = [int]$info.focus -eq $button.Current.NativeWindowHandle
         if ($front -and $focused) { break }
-        # Windows lets only real input change the front window, so click an empty spot.
-        if (-not $front) {
-            $area = $Box.Current.BoundingRectangle
-            Press-Mouse ($area.Left + 20) ($area.Top + 50)
-        }
         Start-Sleep -Milliseconds 200
     }
     Save-Picture 'keyboard'
     $state = "Box in front: $front. $Answer has the focus: $focused (focus $($info.focus), $Answer $($button.Current.NativeWindowHandle), box $window)"
-    Write-Host $state
-    Assert $front $state
+    Assert ($front -and $focused) $state
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     for ($i = 0; $i -lt 25 -and [Smoke.Edit]::IsWindow($window); $i++) { Start-Sleep -Milliseconds 200 }
     Assert (-not [Smoke.Edit]::IsWindow($window)) "Enter did not answer the box. $state"
@@ -195,7 +189,10 @@ function Use-Uninstaller([string] $Name, [string] $Folder, [bool] $DeleteSetting
     Start-Process "$Folder\unins000.exe"
     $box = Wait-Box 'Remove LGKeys'
     Save-Picture "$Name-1-confirm"
-    Answer-Box $box 'Yes'
+    # A real click, like a person's. Windows then treats the uninstaller as the active program.
+    $yes = Get-Shown $box | Where-Object { $_.Current.Name -replace '&' -eq 'Yes' } | Select-Object -First 1
+    $area = $yes.Current.BoundingRectangle
+    Press-Mouse ($area.Left + $area.Width / 2) ($area.Top + $area.Height / 2)
     $box = Wait-Box 'Delete your LGKeys settings'
     Save-Picture "$Name-2-settings"
     if ($DeleteSettings) { Answer-Box $box 'Yes' }
