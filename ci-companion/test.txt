@@ -1,10 +1,10 @@
-exit 0, 142 s
+exit 0, 119 s
 warning: LGKeys@0.3.0: The property 'viewport-height' has been deprecated: Please use 'content-height' instead
 warning: LGKeys@0.3.0:   --> D:\a\LGKeys\LGKeys\ui\add-tv.slint:93:9
 warning: LGKeys@0.3.0:    |
 warning: LGKeys@0.3.0: 93 |         viewport-height: root.found.length * 46px;
 warning: LGKeys@0.3.0:    |         ^^^^^^^^^^^^^^^
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 16s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 55s
      Running unittests src\main.rs (target\debug\build\LGKeys/65235fdeb43c8e07\out\LGKeys-65235fdeb43c8e07.exe)
 
 running 87 tests
@@ -23,15 +23,15 @@ test backend::tests::invalid_and_expired_requests_never_connect ... ok
 test backend::tests::one_session_serves_reads_writes_and_model ... ok
 test backend::tests::uncertain_write_is_read_back_over_a_new_connection_without_resending ... ok
 test companion::tests::a_missing_companion_has_no_tvs_and_an_unreadable_one_is_a_problem ... ok
-test add::tests::search_lists_each_tv_once_from_every_adapter ... ok
+test companion::tests::incomplete_details_are_not_a_pairing ... ok
 test companion::tests::only_a_tv_without_encryption_uses_the_tool ... ok
 test companion::tests::reads_every_tv_and_nothing_else ... ok
-test companion::tests::incomplete_details_are_not_a_pairing ... ok
+test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
 test direct::tests::each_pairing_keeps_its_first_certificate ... ok
 test direct::tests::live_brightness_round_trip ... ignored, changes the OLED brightness of a real TV a little, then restores it
 test direct::tests::live_pairing ... ignored, makes a real TV ask whether to accept LGKeys: someone has to be there
 test direct::tests::live_read_only ... ignored, reads from a TV paired in LGTV Companion on this network
-test companion::tests::reads_settings_from_5_7_and_6_0_without_changing_them ... ok
+test add::tests::search_lists_each_tv_once_from_every_adapter ... ok
 test recovery::tests::a_forgotten_tv_closes_its_open_connection ... ok
 test recovery::tests::a_moved_tv_is_found_and_its_address_saved ... ok
 test recovery::tests::a_refused_key_is_never_sent_twice ... ok
@@ -96,5 +96,5 @@ test recovery::tests::stale_cached_hint_cannot_suppress_discovery ... ok
 test recovery::tests::a_repeated_arp_request_still_finds_a_live_or_moved_tv ... ok
 test win::screens::every_state_of_the_window_draws ... ok
 
-test result: ok. 84 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 4.75s
+test result: ok. 84 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 4.10s
 

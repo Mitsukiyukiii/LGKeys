@@ -1,6 +1,6 @@
 exit 0
     Updating crates.io index
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.11s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.29s
      Running unittests src/main.rs (target/debug/build/LGKeys/62d8af1496c3b39a/out/LGKeys-62d8af1496c3b39a)
 
 running 79 tests

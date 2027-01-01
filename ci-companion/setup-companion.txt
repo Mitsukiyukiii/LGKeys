@@ -1,11 +1,11 @@
 FAILED: LGKeys is still in C:\Users\runneradmin\AppData\Local\Programs\LGKeys
-at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 23
-at Wait-Gone, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 40
-at Uninstall-Quietly, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 46
+at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 22
+at Wait-Gone, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 39
+at Uninstall-Quietly, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 45
 at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-companion.ps1: line 34
-at <ScriptBlock>, D:\a\_temp\cbb7f884-b4c6-48b8-b296-f295756b548a.ps1: line 8
-at <ScriptBlock>, D:\a\_temp\cbb7f884-b4c6-48b8-b296-f295756b548a.ps1: line 3
-at Step, D:\a\_temp\cbb7f884-b4c6-48b8-b296-f295756b548a.ps1: line 3
-at <ScriptBlock>, D:\a\_temp\cbb7f884-b4c6-48b8-b296-f295756b548a.ps1: line 8
+at <ScriptBlock>, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 8
+at <ScriptBlock>, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 3
+at Step, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 3
+at <ScriptBlock>, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 8
 at <ScriptBlock>, <No file>: line 1
 
