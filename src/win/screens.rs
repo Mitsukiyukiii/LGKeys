@@ -44,7 +44,18 @@ fn draw_all() {
     ui.set_name("LG G5".into());
     ui.set_model("OLED55G5WUA".into());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
-    ui.set_last_checked("1:58 PM".into());
+    // Made-up addresses: these pictures are public.
+    ui.set_tv_name("Living room".into());
+    ui.set_ip("192.168.1.50".into());
+    ui.set_mac("02:00:00:12:34:56".into());
+    ui.set_tvs(ModelRc::new(VecModel::from(
+        [("Living room", true), ("Bedroom", true), ("Garage", false)]
+            .map(|(name, available)| TvOption {
+                name: name.into(),
+                available,
+            })
+            .to_vec(),
+    )));
     ui.set_at_sign_in(true);
     ui.show().unwrap();
     let scale = 1.5;
@@ -76,8 +87,8 @@ fn draw_all() {
         let first = p.request(None);
         p.finish(first.revision, Ok(40));
         p.status = state;
-        ui.set_known(true);
-        ui.set_level(p.shown().unwrap().into());
+        ui.set_known(p.shown().is_some());
+        ui.set_level(p.shown().unwrap_or(0).into());
         ui.set_connection(p.connection().into());
         ui.set_status(p.say().into());
         ui.set_failed(p.status.retry());

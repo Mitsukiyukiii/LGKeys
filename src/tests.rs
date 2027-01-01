@@ -249,17 +249,17 @@ fn status_text_is_plain_and_offers_retry_only_after_a_problem() {
     let mut p = Panel::new();
     assert_eq!(
         (p.connection(), p.say()),
-        ("Connecting…", "Checking the TV…".into())
+        ("Connecting…", String::new())
     );
     let r = p.request(None);
     p.finish(r.revision, Ok(40));
     assert_eq!(
         (p.connection(), p.say()),
-        ("Connected", "Set on the TV".into())
+        ("Connected", String::new())
     );
     assert!(!p.status.retry());
     let r = p.request(Some(60));
-    assert_eq!(p.say(), "Setting…");
+    assert_eq!(p.say(), "");
     p.finish(r.revision, Ok(40));
     assert_eq!(p.say(), "TV stayed at 40");
     assert_eq!((p.shown(), p.level()), (Some(40), Some(60)));
@@ -283,8 +283,8 @@ fn disconnect_ignores_late_replies_and_reconnect_starts_clean() {
     assert_eq!((r.link, r.target), (Link::Drop, None));
     assert!(!p.finish(late.revision, Ok(60)));
     assert_eq!(
-        (p.connection(), p.say()),
-        ("Disconnected", "Brightness control is paused".into())
+        (p.connection(), p.shown(), p.say()),
+        ("Disconnected", None, String::new())
     );
     assert!(!p.status.retry());
     let r = p.reconnect();

@@ -193,10 +193,10 @@ impl Panel {
     }
     // After a problem, show what the TV last reported instead of the request.
     fn shown(&self) -> Option<u8> {
-        if self.status.retry() {
-            self.confirmed
-        } else {
-            self.level()
+        match self.status {
+            Status::Disconnected => None,
+            s if s.retry() => self.confirmed,
+            _ => self.level(),
         }
     }
     fn preview(&mut self, v: u8) {
@@ -253,17 +253,14 @@ impl Panel {
             _ => "Connected",
         }
     }
-    // The line under the brightness heading.
+    // What went wrong, shown in place of the heading. Empty when all is well.
     fn say(&self) -> String {
         match (self.status, self.confirmed) {
             (Status::Failed(Failure::Start), _) => "LGTV Companion can’t start".into(),
             (Status::Failed(_), _) => "TV not responding".into(),
             (Status::Mismatch, Some(v)) => format!("TV stayed at {v}"),
             (Status::Mismatch, None) => "TV kept another value".into(),
-            (Status::Reading, _) => "Checking the TV…".into(),
-            (Status::Preview | Status::Applying | Status::Verifying, _) => "Setting…".into(),
-            (Status::Disconnected, _) => "Brightness control is paused".into(),
-            (Status::Ready, _) => "Set on the TV".into(),
+            _ => String::new(),
         }
     }
 }

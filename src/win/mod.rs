@@ -14,7 +14,6 @@ use windows_sys::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::*,
-        Globalization::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{LibraryLoader::GetModuleHandleW, Registry::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
@@ -25,7 +24,7 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
-use ui::{Look, PanelWindow};
+use ui::{Look, PanelWindow, TvOption};
 
 mod logo;
 mod package;
@@ -33,6 +32,7 @@ mod package;
 mod screens;
 mod settings;
 mod tray;
+mod tvs;
 
 // packaging/installer.iss finds the running app by this class name.
 const CLASS: PCWSTR = w!("LGKeys.BrightnessPanel");
@@ -96,17 +96,15 @@ fn mark(size: u32, light: bool) -> Image {
     picture(size, &logo::draw(size, colors))
 }
 
-unsafe fn clock() -> String {
-    let mut text = [0u16; 32];
-    let length = GetTimeFormatEx(
+unsafe fn browse(url: PCWSTR) {
+    ShellExecuteW(
+        null_mut(),
+        w!("open"),
+        url,
         null(),
-        TIME_NOSECONDS,
         null(),
-        null(),
-        text.as_mut_ptr(),
-        text.len() as i32,
+        SW_SHOWNORMAL,
     );
-    String::from_utf16_lossy(&text[..(length - 1).max(0) as usize])
 }
 
 unsafe fn work_area(monitor: HMONITOR) -> RECT {
@@ -229,6 +227,36 @@ impl App {
         self.look(settings::light());
     }
 
+    unsafe fn show_tvs(&self) {
+        let (list, active) = (tvs::list(), tvs::active());
+        let current = list.iter().position(|tv| tv.id == active);
+        let tv = current.map(|i| &list[i]);
+        let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
+        self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
+        self.ui
+            .set_ip(known(tv.and_then(|tv| tv.ip).map(|ip| ip.to_string())));
+        self.ui
+            .set_mac(known(tv.and_then(|tv| tv.macs.first()).map(tvs::mac)));
+        self.ui.set_tv(current.map_or(-1, |i| i as i32));
+        let options = list.iter().map(|tv| TvOption {
+            name: tv.name.as_str().into(),
+            available: tv.paired,
+        });
+        self.ui
+            .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
+    }
+
+    unsafe fn choose_tv(&self, index: i32) {
+        let list = tvs::list();
+        if let Some(tv) = usize::try_from(index).ok().and_then(|i| list.get(i)) {
+            tvs::choose(&tv.id);
+            self.ui.set_name("LG TV".into());
+            self.ui.set_model("Unknown".into());
+            self.show_tvs();
+            self.reconnect();
+        }
+    }
+
     fn look(&self, light: bool) {
         self.ui.global::<Look>().set_light(light);
         let size = (22. * self.ui.window().scale_factor()).round() as u32;
@@ -290,6 +318,7 @@ impl App {
         let window = self.ui.window();
         if !window.is_visible() {
             self.ui.set_at_sign_in(settings::at_sign_in());
+            self.show_tvs();
             window.set_position(self.position.get().unwrap_or_else(|| self.corner()));
             if let Err(e) = self.ui.show() {
                 return error(&format!("Could not open the LGKeys window: {e}"));
@@ -351,9 +380,6 @@ impl App {
                         Event::Done(id, result) => {
                             let updated = self.panel.borrow_mut().finish(id, result);
                             if updated {
-                                if result.is_ok() {
-                                    self.ui.set_last_checked(clock().into());
-                                }
                                 self.sync();
                                 self.update_tray();
                             }
@@ -420,15 +446,13 @@ impl App {
                 settings::set_snap(!settings::snap());
                 self.ui.set_snap(settings::snap());
             });
-            ui.on_suggest(|| {
-                ShellExecuteW(
-                    null_mut(),
-                    w!("open"),
-                    w!("https://github.com/Mitsukiyukiii/LGKeys/issues"),
-                    null(),
-                    null(),
-                    SW_SHOWNORMAL,
-                );
+            ui.on_open_companion_page(|| {
+                browse(w!("https://github.com/JPersson77/LGTVCompanion"));
+            });
+            ui.on_add_tv(|| tvs::add());
+            ui.on_choose_tv(|i| self.choose_tv(i));
+            ui.on_feedback(|| {
+                browse(w!("https://github.com/Mitsukiyukiii/LGKeys/issues"));
             });
             ui.on_close_panel(|| self.hide());
             ui.on_exit(|| {
@@ -516,8 +540,7 @@ pub fn run() -> Result<(), String> {
         ui.set_free(ModelRc::new(VecModel::from(free)));
         ui.set_app_icon(picture(64, &logo::tile(64)));
         ui.set_name("LG TV".into());
-        ui.set_model("Not known yet".into());
-        ui.set_last_checked("Not yet".into());
+        ui.set_model("Unknown".into());
         ui.set_version(env!("CARGO_PKG_VERSION").into());
 
         let (tx, rx) = mpsc::channel();

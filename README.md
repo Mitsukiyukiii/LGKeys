@@ -11,7 +11,7 @@ LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and h
 
 Pair the TV as `Device1` in LGTV Companion. Keep `LGTVcli.exe` in the default installation folder for fallback. Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
-- Drag the slider and release to apply, or click a shade. The line under **OLED brightness** says when the TV has taken the level, and the window shows the TV model when available.
+- Drag the slider and release to apply, or click a shade. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
 - **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
 - Close the window or press **Esc** to keep the hotkeys running. Click the TV icon in the system tray to reopen it.
 - **Settings** has starting at sign-in, dark or light, a manual TV check and **Exit**, which releases the hotkeys. A shade marked **Shortcut in use** means another app has that hotkey.
