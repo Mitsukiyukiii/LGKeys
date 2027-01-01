@@ -32,15 +32,19 @@ jobs:
           rustup default stable
           Remove-Item -Recurse -Force ci-companion -ErrorAction SilentlyContinue
           New-Item -ItemType Directory ci-companion | Out-Null
+          # The cache may hold a program built from an older commit.
+          Remove-Item target/release/LGKeys.exe, target/screens -Recurse -Force -ErrorAction SilentlyContinue
           function Step($name, [string[]] $a) {
             $t = Get-Date
             $log = & cargo @a 2>&1 | ForEach-Object { "$_" }
             $code = $LASTEXITCODE
             $keep = $log | Where-Object { $_ -notmatch '^\s*(Compiling|Downloaded|Downloading|Checking|Locking|Adding) ' }
-            @("exit $code, $([int]((Get-Date) - $t).TotalSeconds) s") + @($keep | Select-Object -Last 220) | Set-Content "ci-companion/$name.txt"
+            @("exit $code, $([int]((Get-Date) - $t).TotalSeconds) s") + @($keep | Select-Object -Last 400) | Set-Content "ci-companion/$name.txt"
           }
-          Step fmt @('fmt', '--all')
+          Step fmt @('fmt', '--all', '--', '--check')
+          cargo fmt --all
           git diff -- 'src/*.rs' | Set-Content ci-companion/fmt.diff
+          git checkout -q -- src
           Step clippy @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
           Step test @('test', '--locked')
           Step build @('build', '--release', '--locked')
@@ -50,15 +54,21 @@ jobs:
             $b.Save("$pwd\ci-companion\$($_.BaseName).png", [Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
           }
           exit 0
-      - name: Installer
+      - name: Setup
+        if: always()
         shell: powershell
-        timeout-minutes: 40
-        continue-on-error: true
+        timeout-minutes: 45
         run: |
-          $log = & { try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist -Pictures ci-companion *>&1; ./packaging/test-companion.ps1 -Dist dist -Pictures ci-companion *>&1; "all installer steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace } }
-          $log | Out-String -Width 200 | Set-Content ci-companion/installer.txt
+          function Step([string] $Name, [scriptblock] $Work) {
+            $log = & { try { & $Work *>&1; 'exit 0' } catch { "FAILED: $_"; $_.ScriptStackTrace } }
+            $log | Out-String -Width 200 | Set-Content "ci-companion/$Name.txt"
+          }
+          Step 'setup-build' { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe }
+          Step 'setup' { ./packaging/test-installer.ps1 -Dist dist -Pictures ci-companion }
+          Step 'setup-companion' { ./packaging/test-companion.ps1 -Dist dist -Pictures ci-companion }
+          exit 0
       - name: Live test program
-        if: contains(github.event.head_commit.message, '[live test]')
+        if: always() && contains(github.event.head_commit.message, '[live test]')
         shell: pwsh
         env:
           CARGO_PROFILE_TEST_OPT_LEVEL: s
@@ -72,9 +82,21 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          $summary = foreach ($name in 'fmt', 'clippy', 'test', 'build', 'setup-build', 'setup', 'setup-companion') {
+            $file = "ci-companion/$name.txt"
+            $ok = (Test-Path $file) -and [bool]((Get-Content $file) -match '^exit 0\b')
+            "$(if ($ok) { 'pass' } else { 'FAIL' }) $name"
+          }
+          "commit $env:GITHUB_SHA", $summary | ForEach-Object { $_ } | Set-Content ci-companion/summary.txt
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -f ci-companion
           git commit -m 'Companion check results [skip ci]'
-          git pull --rebase origin $env:GITHUB_REF_NAME
-          git push origin HEAD:$env:GITHUB_REF_NAME
+          git pull --rebase -X theirs origin claude/project-thread-h9vb9i
+          git push origin HEAD:claude/project-thread-h9vb9i
+      - name: Fail when anything failed
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Content ci-companion/summary.txt
+          if ((Get-Content ci-companion/summary.txt) -match '^FAIL') { exit 1 }

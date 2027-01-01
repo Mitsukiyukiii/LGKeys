@@ -30,7 +30,7 @@ WizardStyle=modern
 CloseApplications=no
 
 [Messages]
-WelcomeLabel2=LGKeys [ver] is not ready for release. Things will break or change.
+WelcomeLabel2=[name/ver] is not ready for release. Things will break or change.
 ConfirmUninstall=Remove %1?
 
 [Tasks]
@@ -109,6 +109,16 @@ begin
       if not CopyFile(AddBackslash(OldSettings) + SettingsFile, AddBackslash(Folder) + SettingsFile, True) then
         Log('Kept the settings file that is already in ' + Folder);
   RegWriteStringValue(HKCU, OwnKey, SettingsValue, Folder);
+end;
+
+function InitializeSetup: Boolean;
+var
+  Folder: String;
+begin
+  Folder := ExpandConstant('{param:SETTINGSDIR}');
+  Result := (Folder = '') or IsAbsolute(Folder);
+  if not Result then
+    SuppressibleMsgBox('/SETTINGSDIR needs a full path.', mbError, MB_OK, IDOK);
 end;
 
 procedure InitializeWizard;

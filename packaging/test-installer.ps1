@@ -63,6 +63,7 @@ icacls $locked /deny "$env:USERNAME`:(OI)(CI)(W,AD,WD)" | Out-Null
 New-Item -ItemType Directory $mine | Out-Null
 [IO.File]::WriteAllText("$mine\diary.txt", 'mine')
 $pages = Use-Wizard 'custom' $custom $mine "$locked\LGKeys"
+Assert ($wizard[0] -match 'LGKeys version \d') "The first page lacks the version: $($wizard[0])"
 Assert (($pages -join ' ') -eq 'welcome folder settings tasks companion ready finished') "Unexpected pages: $($pages -join ', ')"
 Assert (Test-Path "$custom\LGKeys.exe") 'LGKeys is not in the chosen folder'
 Assert (-not (Test-Path $app)) 'LGKeys is also in the default folder'

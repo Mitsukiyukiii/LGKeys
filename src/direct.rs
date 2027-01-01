@@ -12,8 +12,23 @@ use crate::{
 use std::{
     collections::HashMap,
     ffi::c_void,
-    net::Ipv4Addr,}s or die 1;
-s{impl Dialer {.*?(?=struct Handle)}{impl Dialer {
+    net::Ipv4Addr,
+    ptr::{null, null_mut},
+    sync::mpsc::{self, RecvTimeoutError, Sender},
+    thread::{self, JoinHandle},
+    time::Instant,
+};
+use windows_sys::{
+    core::w,
+    Win32::{
+        Networking::WinHttp::*,
+        Security::Cryptography::{CertFreeCertificateContext, CERT_CONTEXT},
+    },
+};
+
+pub(crate) type Dialer = recovery::Dialer<Windows, WebOs>;
+
+impl Dialer {
     pub(crate) fn new(tvs: Tvs) -> Self {
         Self::with(tvs, Windows, WebOs::default())
     }
@@ -50,6 +65,7 @@ impl Direct for WebOs {
 }
 
 /// Connects to a TV that is not paired yet.
+#[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
 pub(crate) struct Unpaired;
 
 impl Dial for Unpaired {
@@ -61,118 +77,6 @@ impl Dial for Unpaired {
             let _ = timer.send(Timer::Stop);
         };
         Ok((Box::new(socket), Box::new(stop)))
-    }
-}
-
-}s or die 2;
-s{timer: Option<Sender<Option<Instant>>>}{timer: Option<Sender<Timer>>} or die 3;
-s{struct Handshake {}{enum Timer {
-    Until(Instant),
-    Idle,
-    // Close now, whatever is still waiting.
-    Stop,
-    // The socket is going away.
-    End,
-}
-
-struct Handshake {} or die 4;
-s{fn handshake(device: &Pairing, deadline: Instant)}{fn handshake(ip: Ipv4Addr, deadline: Instant)} or die 5;
-s{let name: Vec<_> = device
-.*?.collect();}{let name: Vec<_> = ip.to_string().encode_utf16().chain(Some(0)).collect();}s or die 6;
-s{// Limited to the private IPv4 + MAC matched above.}{// Limited to a private IPv4 address whose MAC was just checked.} or die 7;
-s{let (timer, rx) = mpsc::channel::<Option<Instant>>();}{let (timer, rx) = mpsc::channel();} or die 8;
-s{                while let Ok(next) = rx.recv() {.*?
-                }
-            })}{                // SAFETY: Drop joins this thread before releasing ws.
-                // WebSocketClose cancels a pending blocking receive.
-                let close = || unsafe {
-                    WinHttpWebSocketClose(address as _, 1000, null(), 0);
-                };
-                while let Ok(next) = rx.recv() {
-                    let mut due = match next {
-                        Timer::Until(due) => due,
-                        Timer::Idle => continue,
-                        Timer::Stop => return close(),
-                        Timer::End => return,
-                    };
-                    loop {
-                        match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                            Ok(Timer::Until(new)) => due = new,
-                            Ok(Timer::Idle) => break,
-                            Ok(Timer::Stop) | Err(RecvTimeoutError::Timeout) => return close(),
-                            Ok(Timer::End) | Err(RecvTimeoutError::Disconnected) => return,
-                        }
-                    }
-                }
-            })
-    ptr::{null, null_mut},
-    sync::mpsc::{self, RecvTimeoutError, Sender},
-    thread::{self, JoinHandle},
-    time::Instant,
-};
-use windows_sys::{
-    core::w,
-    Win32::{
-        Networking::WinHttp::*,
-        Security::Cryptography::{CertFreeCertificateContext, CERT_CONTEXT},
-    },
-};
-
-pub(crate) type Dialer = recovery::Dialer<Windows, WebOs>;
-
-impl Dialer {
-    pub(crate) fn new(source: Source) -> Self {
-        Self::with(source, Windows, WebOs { certificate: None })
-    }
-}
-
-pub(crate) struct WebOs {
-    // Pin the paired TV's DER across all addresses for this process.
-    certificate: Option<Vec<u8>>,
-}
-
-impl WebOs {
-    fn check_pin(&self, cert: &[u8]) -> Result<(), Failure> {
-        if self.certificate.as_ref().is_some_and(|pin| pin != cert) {
-            return Err(Failure::Unavailable);
-        }
-        Ok(())
-    }
-}
-
-impl Direct for WebOs {
-    type Session = Session<Socket>;
-
-    fn open(
-        &mut self,
-        device: &Pairing,
-        deadline: Instant,
-    ) -> Result<Option<Self::Session>, Failure> {
-        let Ok((handshake, cert)) = Socket::handshake(device, deadline) else {
-            return Ok(None);
-        };
-        self.check_pin(&cert)?;
-        self.certificate = Some(cert);
-        let Ok(socket) = Socket::upgrade(handshake) else {
-            return Ok(None);
-        };
-        Ok(Session::register(socket, &device.key, deadline).ok())
-    }
-
-    fn check_peer(&self, device: &Pairing, deadline: Instant) -> Result<(), Failure> {
-        // A CLI-only move still requires a fresh MAC and a live webOS port.
-        // If we have seen its certificate, verify that too, without logging in.
-        if self.certificate.is_some() {
-            let (_handshake, cert) = Socket::handshake(device, deadline)?;
-            return self.check_pin(&cert);
-        }
-        let timeout = deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() {
-            return Err(Failure::Timeout);
-        }
-        TcpStream::connect_timeout(&SocketAddr::from((device.ip, 3001)), timeout)
-            .map(drop)
-            .map_err(|_| Failure::Unavailable)
     }
 }
 
@@ -239,8 +143,17 @@ pub(crate) struct Socket {
     ws: Handle,
     _connection: Handle,
     _session: Handle,
-    timer: Option<Sender<Option<Instant>>>,
+    timer: Option<Sender<Timer>>,
     watchdog: Option<JoinHandle<()>>,
+}
+
+enum Timer {
+    Until(Instant),
+    Idle,
+    // Close now, whatever is still waiting.
+    Stop,
+    // The socket is going away.
+    End,
 }
 
 struct Handshake {
@@ -250,13 +163,8 @@ struct Handshake {
 }
 
 impl Socket {
-    fn handshake(device: &Pairing, deadline: Instant) -> Result<(Handshake, Vec<u8>), Failure> {
-        let name: Vec<_> = device
-            .ip
-            .to_string()
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
+    fn handshake(ip: Ipv4Addr, deadline: Instant) -> Result<(Handshake, Vec<u8>), Failure> {
+        let name: Vec<_> = ip.to_string().encode_utf16().chain(Some(0)).collect();
         let timeout = deadline
             .saturating_duration_since(Instant::now())
             .as_millis()
@@ -292,7 +200,7 @@ impl Socket {
                 WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
             )?;
             request.option(WINHTTP_OPTION_CONNECT_RETRIES, 1)?;
-            // Limited to the private IPv4 + MAC matched above. webOS uses a
+            // Limited to a private IPv4 address whose MAC was just checked. webOS uses a
             // local issuer and does not issue certificates for DHCP addresses.
             request.option(
                 WINHTTP_OPTION_SECURITY_FLAGS,
@@ -328,29 +236,30 @@ impl Socket {
         let ws = Handle::new(unsafe { WinHttpWebSocketCompleteUpgrade(request.0, 0) })?;
         drop(request);
         ws.option(WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT, 250)?;
-        let (timer, rx) = mpsc::channel::<Option<Instant>>();
+        let (timer, rx) = mpsc::channel();
         let address = ws.0 as usize;
         // WinHTTP request timeouts do not bound an upgraded socket's receive.
         // One sleeping watchdog per connection cancels a stuck receive.
         let watchdog = thread::Builder::new()
             .spawn(move || {
+                // SAFETY: Drop joins this thread before releasing ws.
+                // WebSocketClose cancels a pending blocking receive.
+                let close = || unsafe {
+                    WinHttpWebSocketClose(address as _, 1000, null(), 0);
+                };
                 while let Ok(next) = rx.recv() {
-                    let Some(mut due) = next else {
-                        continue;
+                    let mut due = match next {
+                        Timer::Until(due) => due,
+                        Timer::Idle => continue,
+                        Timer::Stop => return close(),
+                        Timer::End => return,
                     };
                     loop {
                         match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                            Ok(Some(new)) => due = new,
-                            Ok(None) => break,
-                            Err(RecvTimeoutError::Disconnected) => return,
-                            Err(RecvTimeoutError::Timeout) => {
-                                // SAFETY: Drop joins this thread before releasing ws.
-                                // WebSocketClose cancels a pending blocking receive.
-                                unsafe {
-                                    WinHttpWebSocketClose(address as _, 1000, null(), 0);
-                                }
-                                return;
-                            }
+                            Ok(Timer::Until(new)) => due = new,
+                            Ok(Timer::Idle) => break,
+                            Ok(Timer::Stop) | Err(RecvTimeoutError::Timeout) => return close(),
+                            Ok(Timer::End) | Err(RecvTimeoutError::Disconnected) => return,
                         }
                     }
                 }
@@ -386,7 +295,7 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        // Whoever could stop this connection may still hold a sender.
+        // Whoever can stop this connection may still hold a sender.
         if let Some(timer) = self.timer.take() {
             let _ = timer.send(Timer::End);
         }
