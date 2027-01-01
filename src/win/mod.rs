@@ -64,9 +64,8 @@ struct App {
     panel: RefCell<Panel>,
     tx: mpsc::Sender<Request>,
     events: mpsc::Receiver<Event>,
-    // Where the window was, and how far Settings pushed it up.
+    // Last position before hiding to the tray.
     position: Cell<Option<PhysicalPosition>>,
-    offset: Cell<(i32, i32)>,
     tvs: tvs::Tvs,
     options: RefCell<Vec<tvs::Tv>>,
     display_scan: Cell<display::Scan>,
@@ -118,6 +117,30 @@ unsafe fn work_area(monitor: HMONITOR) -> RECT {
     };
     GetMonitorInfoW(monitor, &mut info);
     info.rcWork
+}
+
+// The cog is a fixed distance from the top right in both layouts.
+// After a drag near an edge, move only enough to fit the new size.
+fn panel_position(
+    area: RECT,
+    scale: f32,
+    settings: bool,
+    before_toggle: Option<PhysicalPosition>,
+) -> PhysicalPosition {
+    let px = |n: i32| (n as f32 * scale).round() as i32;
+    let (before, after) = if settings {
+        (COMPACT, EXPANDED)
+    } else {
+        (EXPANDED, COMPACT)
+    };
+    let (right, top) = match before_toggle {
+        Some(pos) => (pos.x + px(before.0), pos.y),
+        None => (area.right - px(12), area.top + px(12)),
+    };
+    PhysicalPosition::new(
+        (right.min(area.right) - px(after.0)).max(area.left),
+        top.min(area.bottom - px(after.1)).max(area.top),
+    )
 }
 
 fn tv_options(list: &[tvs::Tv], labels: &[String]) -> Vec<TvOption> {
@@ -349,28 +372,21 @@ impl App {
         }
     }
 
-    // The bottom right corner of the screen the pointer is on.
+    // Start at the top right of the screen the pointer is on.
     unsafe fn corner(&self) -> PhysicalPosition {
         let mut pt: POINT = zeroed();
         GetCursorPos(&mut pt);
         let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         let (mut dpi, mut unused) = (96, 96);
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
-        let px = |v: i32| v * dpi as i32 / 96;
-        let area = work_area(monitor);
-        let (width, height) = if self.ui.get_section() > 0 {
-            EXPANDED
-        } else {
-            COMPACT
-        };
-        PhysicalPosition::new(
-            (area.right - px(width + 12)).max(area.left),
-            (area.bottom - px(height + 12)).max(area.top),
+        panel_position(
+            work_area(monitor),
+            dpi as f32 / 96.,
+            self.ui.get_section() > 0,
+            None,
         )
     }
 
-    // Expand from the tray corner. Keep both views inside the work area,
-    // including when the user drags the expanded window before closing it.
     unsafe fn resized(&self, settings: bool) {
         let window = self.ui.window();
         let position = window.position();
@@ -378,24 +394,9 @@ impl App {
             return;
         };
         let area = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
-        let px = |n: i32| (n as f32 * window.scale_factor()).ceil() as i32;
-        let ((width, height), (dx, dy)) = if settings {
-            (
-                EXPANDED,
-                (px(COMPACT.0 - EXPANDED.0), px(COMPACT.1 - EXPANDED.1)),
-            )
-        } else {
-            (COMPACT, self.offset.take())
-        };
-        let x = (position.x + dx).min(area.right - px(width)).max(area.left);
-        let y = (position.y + dy)
-            .min(area.bottom - px(height))
-            .max(area.top);
-        if settings {
-            self.offset.set((position.x - x, position.y - y));
-        }
-        if x != position.x || y != position.y {
-            window.set_position(PhysicalPosition::new(x, y));
+        let next = panel_position(area, window.scale_factor(), settings, Some(position));
+        if next != position {
+            window.set_position(next);
         }
     }
 
@@ -706,7 +707,6 @@ pub fn run() -> Result<(), String> {
             tx,
             events,
             position: Cell::new(None),
-            offset: Cell::new((0, 0)),
             tvs,
             options: RefCell::default(),
             display_scan: Cell::default(),

@@ -167,6 +167,48 @@ fn bitmap(pixels: &[Rgb8Pixel], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
+#[test]
+fn toggling_settings_keeps_the_same_top_right_corner() {
+    let area = RECT {
+        left: -2560,
+        top: -240,
+        right: 0,
+        bottom: 1160,
+    };
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        let compact = panel_position(area, scale, false, None);
+        let expanded = panel_position(area, scale, true, Some(compact));
+        assert_eq!(expanded, panel_position(area, scale, true, None));
+        assert_eq!(panel_position(area, scale, false, Some(expanded)), compact);
+        // Drag the expanded window, then collapse and reopen at its new corner.
+        let dragged = PhysicalPosition::new(-2000, -120);
+        let closed = panel_position(area, scale, false, Some(dragged));
+        assert_eq!(closed.y, dragged.y);
+        assert_eq!(closed.x - dragged.x, (412. * scale).round() as i32);
+        assert_eq!(panel_position(area, scale, true, Some(closed)), dragged);
+    }
+}
+
+#[test]
+fn opening_near_an_edge_fits_once_without_jumping_back() {
+    let area = RECT {
+        left: 0,
+        top: 40,
+        right: 1920,
+        bottom: 1080,
+    };
+    assert_eq!(
+        panel_position(area, 1., false, None),
+        PhysicalPosition::new(1460, 52)
+    );
+    let start = PhysicalPosition::new(10, 900);
+    let open = panel_position(area, 1., true, Some(start));
+    assert_eq!(open, PhysicalPosition::new(0, 554));
+    let close = panel_position(area, 1., false, Some(open));
+    assert_eq!(close, PhysicalPosition::new(412, 554));
+    assert_eq!(panel_position(area, 1., true, Some(close)), open);
+}
+
 fn draw_all() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Offscreen(window.clone()))).unwrap();
@@ -426,7 +468,13 @@ fn draw_all() {
             bitmap(&pixels, width, height),
         )
         .unwrap();
-        if name == "first-tv" {
+        if name == "settings-dark" {
+            let clicked = Rc::new(Cell::new(false));
+            let result = clicked.clone();
+            ui.on_feedback(move || result.set(true));
+            click(&window, 610., 425.);
+            assert!(clicked.get(), "Feedback should open the issue list");
+        } else if name == "first-tv" {
             let started = Rc::new(Cell::new(false));
             let result = started.clone();
             ui.on_search_tvs(move || result.set(true));
