@@ -268,7 +268,7 @@ export component Dropdown inherits Press {
     in property <int> current: -1;
     callback chosen(int);
     property <int> marked;
-    property <string> shown: root.current >= 0 && root.current < root.options.length ? root.options[root.current].name : "Choose a TV";
+    property <string> shown: root.current >= 0 && root.current < root.options.length ? root.options[root.current].name : root.options.length == 0 ? "No TVs" : "Choose a TV";
     width: 232px;
     height: 32px;
     accessible-role: button;
@@ -277,8 +277,10 @@ export component Dropdown inherits Press {
         root.clicked();
     }
     clicked => {
-        root.marked = max(0, root.current);
-        list.show();
+        if (root.options.length > 0) {
+            root.marked = max(0, root.current);
+            list.show();
+        }
     }
 
     function pick(i: int) {

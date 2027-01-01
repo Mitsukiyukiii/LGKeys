@@ -604,7 +604,7 @@ export component PanelWindow inherits Window {
                 alignment: start;
 
                 Heading {
-                    text: "Connected TV";
+                    text: root.offline ? "TV" : "Connected TV";
                 }
 
                 Row {
