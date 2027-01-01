@@ -1,7 +1,7 @@
-size: 9.51 MB
-tray only: private 3 MB, working set 18.3 MB, cpu 0.05 s
+size: 9.53 MB
+tray only: private 3.1 MB, working set 18.3 MB, cpu 0.02 s
 alive after open: True
-open: private 5.2 MB, working set 24.7 MB, cpu 0.06 s
+open: private 5.2 MB, working set 24.8 MB, cpu 0.02 s
 --- simple
 window 'LGKeys' 132,350,880,358
   Image '' focus=False 160,361,22,22
@@ -140,20 +140,22 @@ window 'LGKeys' 132,70,880,650
   Text 'Light' focus=False 406,571,72,32
   Button 'Dark' focus=True 478,571,72,32
   Text 'Dark' focus=False 478,571,72,32
-  Text 'Exit LGKeys' focus=False 160,616,264,18
-  Text 'Hotkeys stop. Closing keeps them on.' focus=False 160,634,264,16
-  Button 'Exit' focus=True 438,617,112,32
-  Text 'Exit' focus=False 438,617,112,32
+  Text 'Snap slider to 10s' focus=False 160,624,336,18
+  CheckBox 'Snap slider to 10s' focus=True 510,617,40,32
+  Text 'Exit LGKeys' focus=False 160,662,264,18
+  Text 'Hotkeys stop. Closing keeps them on.' focus=False 160,680,264,16
+  Button 'Exit' focus=True 438,663,112,32
+  Text 'Exit' focus=False 438,663,112,32
   Text 'About' focus=False 594,485,390,33
-  Text 'Version' focus=False 594,532,54,18
-  Text '0.3.0' focus=False 662,518,38,46
-  Text 'Based on' focus=False 594,570,119,18
-  Text 'By Jörgen Persson' focus=False 594,588,119,16
-  Text 'LGTV Companion' focus=False 727,564,131,46
-  Text 'Built with' focus=False 594,624,65,18
-  Text 'Slint' focus=False 673,610,34,46
-  Text 'License' focus=False 594,670,56,18
-  Text 'MIT' focus=False 664,656,28,46
+  Text 'Version' focus=False 594,532,338,18
+  Text '0.3.0' focus=False 946,532,38,18
+  Text 'Based on' focus=False 594,570,245,18
+  Text 'By Jörgen Persson' focus=False 594,588,245,16
+  Text 'LGTV Companion' focus=False 853,578,131,18
+  Text 'Built with' focus=False 594,624,342,18
+  Text 'Slint' focus=False 950,624,34,18
+  Text 'License' focus=False 594,670,348,18
+  Text 'MIT' focus=False 956,670,28,18
 window '' 0,0,16,16
 press Light: ok
 light saved: 1
@@ -169,12 +171,15 @@ press Settings: ok
 press Settings: ok
 alive after Esc: True
 windows after Esc: Winit Thread Event Target
-hidden again: private 6 MB, working set 26 MB, cpu 0.2 s
+hidden again: private 6.1 MB, working set 26.1 MB, cpu 0.17 s
 cpu over 10 s hidden: 0 s
 press Settings: ok
-press Exit: not found
-exited: False code 
+press App: ok
+press Exit: ok
+exited: True code 0
 press Settings: ok
+press Snap slider to 10s: ok
+snap saved: 1
 press Dark: ok
 dark saved: 0
 press System: ok
