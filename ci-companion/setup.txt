@@ -20,14 +20,15 @@ Click Finish to exit Setup.
 PASS silent install refuses folders it cannot use, last with exit code 1
 PASS upgrade keeps both folders, even one it cannot reach, and never overwrites settings
 PASS moving to another program folder
-FAILED: No does not have the keyboard focus, '' does. Box in front: True
-at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 22
-at Press-Enter, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 178
-at Use-Uninstaller, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 192
+Box in front: True. No has the focus: False (focus 0, No 1114654, box 1376786)
+FAILED: Enter did not answer the box. Box in front: True. No has the focus: False (focus 0, No 1114654, box 1376786)
+at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 26
+at Press-Enter, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 190
+at Use-Uninstaller, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 203
 at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-installer.ps1: line 113
-at <ScriptBlock>, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 7
-at <ScriptBlock>, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 3
-at Step, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 3
-at <ScriptBlock>, D:\a\_temp\541e4179-0199-43c1-b96d-bbc83ae4d2ef.ps1: line 7
+at <ScriptBlock>, D:\a\_temp\a41c7a85-3bc3-4dcb-a35b-b2c3398eb5f4.ps1: line 7
+at <ScriptBlock>, D:\a\_temp\a41c7a85-3bc3-4dcb-a35b-b2c3398eb5f4.ps1: line 3
+at Step, D:\a\_temp\a41c7a85-3bc3-4dcb-a35b-b2c3398eb5f4.ps1: line 3
+at <ScriptBlock>, D:\a\_temp\a41c7a85-3bc3-4dcb-a35b-b2c3398eb5f4.ps1: line 7
 at <ScriptBlock>, <No file>: line 1
 
