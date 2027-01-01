@@ -12,15 +12,19 @@ Click Next to continue, or Cancel to exit Setup.
 
 Windows will ask for administrator approval.
 6. ready [Install] Ready to Install / Setup is now ready to begin installing LGKeys on your computer. / Click Install to continue with the installation, or click Back if you want to review or change any settings.
-7. finished [Finish]  /  /  / 
+7. finished [Finish] Completing the LGKeys Setup Wizard
+ / Setup has finished installing LGKeys on your computer. The application may be launched by selecting the installed shortcuts.
+
+Click Finish to exit Setup.
+
 PASS silent install refuses folders it cannot use, last with exit code 1
 FAILED: Setup exited with code 1
 at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 20
 at Install-Quietly, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 31
 at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-installer.ps1: line 94
-at <ScriptBlock>, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 7
-at <ScriptBlock>, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 3
-at Step, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 3
-at <ScriptBlock>, D:\a\_temp\4782f5f5-d623-4a83-b38a-b2ff226c6455.ps1: line 7
+at <ScriptBlock>, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 7
+at <ScriptBlock>, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 3
+at Step, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 3
+at <ScriptBlock>, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 7
 at <ScriptBlock>, <No file>: line 1
 

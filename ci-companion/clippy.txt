@@ -1,15 +1,20 @@
-exit 101, 9 s
-error[E0433]: cannot find type `PathBuf` in this scope
-  --> src\win\screens.rs:67:18
-   |
-67 |     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/screens");
-   |                  ^^^^^^^ use of undeclared type `PathBuf`
-   |
-   = note: struct `crate::store::tests::PathBuf` exists but is inaccessible
-help: consider importing this struct
-   |
- 3 + use std::path::PathBuf;
-   |
+exit 101, 7 s
+error: unnecessary use of `clone` to create a slice from a reference
+   --> src\add\tests.rs:282:20
+    |
+282 |     room.other.set(&[hall.clone()]);
+    |                    ^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&hall)`
+    |
+    = help: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#cloned_ref_to_slice_refs
+    = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::cloned_ref_to_slice_refs)]`
 
-For more information about this error, try `rustc --explain E0433`.
-error: could not compile `LGKeys` (bin "LGKeys" test) due to 1 previous error
+error: unnecessary use of `clone` to create a slice from a reference
+   --> src\tvs\tests.rs:139:38
+    |
+139 |     let (fake, tvs, _folder) = start(&[den.clone()], Some(&hall));
+    |                                      ^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&den)`
+    |
+    = help: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#cloned_ref_to_slice_refs
+
+error: could not compile `LGKeys` (bin "LGKeys" test) due to 2 previous errors
