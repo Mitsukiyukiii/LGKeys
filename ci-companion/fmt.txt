@@ -1,1 +1,20 @@
-exit 0, 1 s
+exit 1, 1 s
+error: mismatched closing delimiter: `)`
+  --> \\?\D:\a\LGKeys\LGKeys\src\direct.rs:82:2
+   |
+82 | s{// Limited to the private IPv4 + MAC matched above.}{// Limited to a private IPv4 address whose MAC was just checked.} or die 7;
+   |  ^ unclosed delimiter
+...
+86 |             })}{                // SAFETY: Drop joins this thread before releasing ws.
+   |              ^ mismatched closing delimiter
+
+error: mismatched closing delimiter: `)`
+   --> \\?\D:\a\LGKeys\LGKeys\src\direct.rs:69:2
+    |
+ 69 | s{struct Handshake {}{enum Timer {
+    |  ^ unclosed delimiter
+...
+107 |             })
+    |              ^ mismatched closing delimiter
+
+Error writing files: failed to resolve mod `direct`: cannot parse \\?\D:\a\LGKeys\LGKeys\src\direct.rs
