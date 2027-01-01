@@ -38,9 +38,11 @@ fn draw_all() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Offscreen(window.clone()))).unwrap();
     let ui = PanelWindow::new().unwrap();
-    ui.set_free(ModelRc::new(VecModel::from(
-        (0..11).map(|i| i != 7).collect::<Vec<_>>(),
-    )));
+    let mut custom = shortcuts::defaults();
+    custom[3].amount = 35;
+    for (slot, key, mods) in [(4, 0x53, 7), (11, 0x7d, 0), (12, 0x7e, 0)] {
+        custom[slot].combo = shortcuts::Combo { mods, key };
+    }
     ui.set_name("LG G5".into());
     ui.set_model("OLED55G5WUA".into());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -94,6 +96,9 @@ fn draw_all() {
         ("settings-dark", false, Status::Ready, 1, 0),
         ("settings-light", true, Status::Ready, 1, 0),
         ("settings-tv", false, Status::Ready, 1, 1),
+        ("hotkeys-dark", false, Status::Ready, 1, 2),
+        ("hotkeys-light", true, Status::Ready, 1, 2),
+        ("hotkeys-custom", false, Status::Ready, 1, 2),
         ("add-searching", false, Status::Ready, 1, 1),
         ("add-found", false, Status::Ready, 1, 1),
         ("add-none", false, Status::Ready, 1, 1),
@@ -111,6 +116,14 @@ fn draw_all() {
         let first = p.request(None);
         p.finish(first.revision, Ok(40));
         p.status = state;
+        let changed = name == "hotkeys-custom";
+        let hotkeys = if changed {
+            custom
+        } else {
+            shortcuts::defaults()
+        };
+        ui.set_hotkeys(keys::views(&hotkeys, !(1 << 7)));
+        ui.set_hotkey(if changed { 4 } else { 7 });
         ui.set_known(p.shown().is_some());
         ui.set_level(p.shown().unwrap_or(0).into());
         ui.set_connection(p.connection().into());

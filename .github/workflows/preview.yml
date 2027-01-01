@@ -1,0 +1,77 @@
+# Temporary, for this branch only. Compiles the Slint window, runs it and commits
+# the results to ci-out so they can be looked at. Remove before merging.
+name: Slint preview
+on:
+  push:
+    branches: [claude/project-thread-m9rsap]
+    paths-ignore: ["ci-out/**"]
+permissions:
+  contents: write
+concurrency:
+  group: slint-preview-hotkeys
+  cancel-in-progress: true
+env:
+  RUSTFLAGS: -C target-feature=+crt-static
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: slint-${{ github.run_id }}
+          restore-keys: slint-
+      - name: Compile and test
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          Remove-Item -Recurse -Force ci-out -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory ci-out | Out-Null
+          function Step($name, [string[]] $a) {
+            $t = Get-Date
+            $log = & cargo @a 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+            $keep = $log | Where-Object { $_ -notmatch '^\s*(Compiling|Downloaded|Downloading|Checking|Locking|Adding) ' }
+            @("exit $code, $([int]((Get-Date) - $t).TotalSeconds) s") + @($keep | Select-Object -Last 220) | Set-Content "ci-out/$name.txt"
+          }
+          Step fmt @('fmt', '--all')
+          git diff -- 'src/*.rs' | Set-Content ci-out/fmt.diff
+          Step clippy @('clippy', '--all-targets', '--', '-D', 'warnings')
+          Step test @('test')
+          Step build @('build', '--release')
+          exit 0
+      - name: Run it
+        shell: powershell
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          # A separate process, so a stuck step still leaves its output behind.
+          $r = Start-Process powershell '-NoProfile -ExecutionPolicy Bypass -File .github/preview.ps1' -PassThru -NoNewWindow -RedirectStandardOutput ci-out/run.txt -RedirectStandardError ci-out/run-errors.txt
+          $null = $r.Handle
+          if (-not $r.WaitForExit(360000)) { Get-Process LGKeys -ErrorAction SilentlyContinue | Stop-Process -Force; taskkill /F /T /PID $r.Id; Add-Content ci-out/run-errors.txt 'STUCK: stopped after 6 minutes' }
+      - name: Package
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $log = try { ./packaging/build-installer.ps1 -Exe target/release/LGKeys.exe *>&1; ./packaging/test-installer.ps1 -Dist dist *>&1; ./packaging/build-msix.ps1 -Exe target/release/LGKeys.exe -Version 1.0.1.0 -IdentityName LGKeys.Test -Publisher CN=LGKeys-Test -PublisherDisplayName Test -DisplayName "LGKeys Test" *>&1; ./packaging/smoke-test.ps1 -Msix (Get-Item dist/*.msix).FullName *>&1; "all packaging steps finished" } catch { "FAILED: $_"; $_.ScriptStackTrace }
+          $log | Out-String -Width 200 | Set-Content ci-out/package.txt
+          Get-ChildItem dist -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1MB, 2)) MB" } | Add-Content ci-out/package.txt
+          Copy-Item dist/*.png ci-out
+          Copy-Item dist/*-setup-x64.exe ci-out/setup.exe
+          Copy-Item dist/*-portable-x64.zip ci-out/portable.zip
+          Copy-Item "dist/installer-stage/Licenses/Rust crates.txt" ci-out/crates.txt
+      - name: Save results
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f Cargo.lock ci-out 'src/*.rs'
+          git commit -m 'Preview results [skip ci]'
+          git pull --rebase -X theirs origin $env:GITHUB_REF_NAME
+          git push origin HEAD:$env:GITHUB_REF_NAME
