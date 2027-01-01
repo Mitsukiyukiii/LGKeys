@@ -239,14 +239,16 @@ pub fn to_json(settings: &Settings) -> String {
         .iter()
         .find(|(choice, _)| *choice == settings.appearance)
         .map(|(_, name)| *name);
-    let root = object! {
+    // A list, so later versions can hold several sets of hotkeys.
+    let mut profile = object! { name: "Default" };
+    profile["hotkeys"] = list.into();
+    let mut root = object! {
         app: "LGKeys",
         format: FORMAT,
         appearance: appearance,
         snapSlider: settings.snap,
-        // A list, so later versions can hold several sets of hotkeys.
-        profiles: [{ name: "Default", hotkeys: list }],
     };
+    root["profiles"] = vec![profile].into();
     json::stringify_pretty(root, 2)
 }
 
