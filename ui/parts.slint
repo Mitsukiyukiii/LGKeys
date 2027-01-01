@@ -218,13 +218,15 @@ export component Row inherits Rectangle {
             }
         }
 
-        if root.value != "": Label {
-            text: root.value;
-            font-weight: 600;
-        }
-
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
+
+            if root.value != "": Label {
+                text: root.value;
+                font-weight: 600;
+                horizontal-alignment: right;
+            }
 
             @children
         }
