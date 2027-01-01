@@ -18,13 +18,13 @@ Windows will ask for administrator approval.
 Click Finish to exit Setup.
 
 PASS silent install refuses folders it cannot use, last with exit code 1
-FAILED: Setup exited with code 1
+PASS upgrade keeps both folders, even one it cannot reach, and never overwrites settings
+FAILED: The old copy is still there
 at Assert, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 20
-at Install-Quietly, D:\a\LGKeys\LGKeys\packaging\test-common.ps1: line 31
-at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-installer.ps1: line 94
-at <ScriptBlock>, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 7
-at <ScriptBlock>, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 3
-at Step, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 3
-at <ScriptBlock>, D:\a\_temp\987924e7-75bd-4022-a86f-e5371a8df27b.ps1: line 7
+at <ScriptBlock>, D:\a\LGKeys\LGKeys\packaging\test-installer.ps1: line 105
+at <ScriptBlock>, D:\a\_temp\d37b8db9-1eda-49bb-8a16-8b68435b8b9a.ps1: line 7
+at <ScriptBlock>, D:\a\_temp\d37b8db9-1eda-49bb-8a16-8b68435b8b9a.ps1: line 3
+at Step, D:\a\_temp\d37b8db9-1eda-49bb-8a16-8b68435b8b9a.ps1: line 3
+at <ScriptBlock>, D:\a\_temp\d37b8db9-1eda-49bb-8a16-8b68435b8b9a.ps1: line 7
 at <ScriptBlock>, <No file>: line 1
 

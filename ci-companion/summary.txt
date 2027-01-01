@@ -1,8 +1,9 @@
-commit aa88bb15745e90c7870587ef70579bc327fa1e9c27df41db934b61c6c0a4ed06
+commit 09edba9b02565d85c42016833a406b8a250163b22d9e37b74ca95c834c6485b7
 pass fmt
-FAIL clippy
+pass clippy
 pass test
+pass linux
 pass build
 pass setup-build
 FAIL setup
-FAIL setup-companion
+pass setup-companion
