@@ -128,8 +128,17 @@ enum Help {
     PairAgain,
 }
 
+#[derive(Debug, PartialEq)]
+enum Step {
+    Read,
+    Wait,
+    Hold,
+}
+
 struct Panel {
     revision: usize,
+    // Up and down taps waiting for the TV to say where it is.
+    steps: i32,
     requested: Option<u8>,
     confirmed: Option<u8>,
     status: Status,
@@ -140,6 +149,7 @@ impl Panel {
     fn new() -> Self {
         Self {
             revision: 0,
+            steps: 0,
             requested: None,
             confirmed: None,
             status: Status::Reading,
@@ -160,12 +170,14 @@ impl Panel {
     fn preview(&mut self, v: u8) {
         self.revision = self.revision.wrapping_add(1);
         self.watching = false;
+        self.steps = 0;
         self.requested = Some(v);
         self.status = Status::Preview;
     }
     fn request(&mut self, target: Option<u8>) -> Request {
         self.revision = self.revision.wrapping_add(1);
         self.watching = false;
+        self.steps = 0;
         self.requested = target;
         self.status = if target.is_some() {
             Status::Applying
@@ -182,6 +194,23 @@ impl Panel {
         }
         self.watching = true;
         Some(Request::new(self.revision, None))
+    }
+    // Move from a level that is already on its way, or ask for a fresh one first.
+    fn step(&mut self, by: i32) -> Step {
+        match (self.status, self.level()) {
+            (Status::Reading, _) if self.revision > 0 => {
+                self.steps += by;
+                Step::Wait
+            }
+            (Status::Preview | Status::Applying | Status::Verifying, Some(v)) => {
+                self.move_from(v, by);
+                Step::Hold
+            }
+            _ => Step::Read,
+        }
+    }
+    fn move_from(&mut self, level: u8, by: i32) {
+        self.preview((i32::from(level) + by).clamp(0, 100) as u8);
     }
     fn disconnect(&mut self) -> Request {
         let mut r = self.request(None);
@@ -200,6 +229,7 @@ impl Panel {
             return false;
         }
         self.watching = false;
+        let steps = std::mem::take(&mut self.steps);
         match result {
             Ok(actual) => {
                 // A level that is neither the old one nor the requested one was set
@@ -207,7 +237,9 @@ impl Panel {
                 let theirs = self.confirmed.is_some_and(|old| old != actual);
                 let missed = self.requested.is_some_and(|wanted| wanted != actual);
                 self.confirmed = Some(actual);
-                if missed && !theirs {
+                if steps != 0 {
+                    self.move_from(actual, steps);
+                } else if missed && !theirs {
                     self.status = Status::Mismatch;
                 } else {
                     self.status = Status::Ready;
@@ -376,6 +408,7 @@ mod folders;
 #[cfg(windows)]
 mod lan;
 mod recovery;
+mod shortcuts;
 mod store;
 mod tvs;
 mod webos;

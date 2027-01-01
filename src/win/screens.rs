@@ -8,7 +8,7 @@ use slint::{
     },
     PhysicalSize, PlatformError, Rgb8Pixel,
 };
-use std::{fs, path::PathBuf, rc::Rc};
+use std::{fs, rc::Rc};
 
 struct Offscreen(Rc<MinimalSoftwareWindow>);
 impl Platform for Offscreen {
@@ -38,9 +38,11 @@ fn draw_all() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Offscreen(window.clone()))).unwrap();
     let ui = PanelWindow::new().unwrap();
-    ui.set_free(ModelRc::new(VecModel::from(
-        (0..11).map(|i| i != 7).collect::<Vec<_>>(),
-    )));
+    let mut custom = shortcuts::defaults();
+    custom[3].amount = 35;
+    for (slot, key, mods) in [(4, 0x53, 7), (11, 0x7d, 0), (12, 0x7e, 0)] {
+        custom[slot].combo = shortcuts::Combo { mods, key };
+    }
     ui.set_name("LG G5".into());
     ui.set_model("OLED55G5WUA".into());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -66,6 +68,20 @@ fn draw_all() {
         .unwrap();
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/screens");
     fs::create_dir_all(&folder).unwrap();
+    ui.set_can_add(true);
+    ui.set_adding("Bedroom".into());
+    ui.set_found(ModelRc::new(VecModel::from(
+        [
+            ("Living room", "192.168.1.50", true),
+            ("Bedroom", "192.168.1.51", false),
+        ]
+        .map(|(name, ip, added)| FoundTv {
+            name: name.into(),
+            ip: ip.into(),
+            added,
+        })
+        .to_vec(),
+    )));
     for (name, light, state, section, tab) in [
         ("simple-dark", false, Status::Ready, 0, 0),
         ("simple-light", true, Status::Ready, 0, 0),
@@ -80,6 +96,19 @@ fn draw_all() {
         ("settings-dark", false, Status::Ready, 1, 0),
         ("settings-light", true, Status::Ready, 1, 0),
         ("settings-tv", false, Status::Ready, 1, 1),
+        ("hotkeys-dark", false, Status::Ready, 1, 2),
+        ("hotkeys-light", true, Status::Ready, 1, 2),
+        ("hotkeys-custom", false, Status::Ready, 1, 2),
+        ("add-searching", false, Status::Ready, 1, 1),
+        ("add-found", false, Status::Ready, 1, 1),
+        ("add-none", false, Status::Ready, 1, 1),
+        ("add-accept", false, Status::Ready, 1, 1),
+        ("add-declined", false, Status::Ready, 1, 1),
+        ("add-no-answer", true, Status::Ready, 1, 1),
+        ("add-bad-address", false, Status::Ready, 1, 1),
+        ("add-timed-out", false, Status::Ready, 1, 1),
+        ("add-refused", false, Status::Ready, 1, 1),
+        ("add-not-saved", false, Status::Ready, 1, 1),
         ("advanced-dark", false, Status::Ready, 2, 0),
         ("advanced-light", true, Status::Ready, 2, 0),
     ] {
@@ -87,6 +116,14 @@ fn draw_all() {
         let first = p.request(None);
         p.finish(first.revision, Ok(40));
         p.status = state;
+        let changed = name == "hotkeys-custom";
+        let hotkeys = if changed {
+            custom
+        } else {
+            shortcuts::defaults()
+        };
+        ui.set_hotkeys(keys::views(&hotkeys, !(1 << 7)));
+        ui.set_hotkey(if changed { 4 } else { 7 });
         ui.set_known(p.shown().is_some());
         ui.set_level(p.shown().unwrap_or(0).into());
         ui.set_connection(p.connection().into());
@@ -95,6 +132,19 @@ fn draw_all() {
         ui.set_offline(state == Status::Disconnected);
         ui.set_appearance(if light { 1 } else { 2 });
         ui.set_section(section);
+        ui.set_add_step(match name {
+            "add-searching" => AddStep::Searching,
+            "add-found" => AddStep::Found,
+            "add-none" => AddStep::None,
+            "add-accept" => AddStep::Accept,
+            "add-declined" => AddStep::Declined,
+            "add-no-answer" => AddStep::NoAnswer,
+            "add-bad-address" => AddStep::BadAddress,
+            "add-timed-out" => AddStep::TimedOut,
+            "add-refused" => AddStep::Refused,
+            "add-not-saved" => AddStep::NotSaved,
+            _ => AddStep::Closed,
+        });
         ui.set_tab(tab);
         ui.global::<Look>().set_light(light);
         ui.set_logo(mark((22. * scale) as u32, light));

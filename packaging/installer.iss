@@ -58,6 +58,7 @@ const
   OwnKey = 'Software\LGKeys';
   SettingsValue = 'SettingsFolder'; { Read by LGKeys, like the file name. }
   SettingsFile = 'LGKeys settings.json';
+  DamagedFile = 'LGKeys settings (damaged).json'; { A copy LGKeys keeps. }
   TVsFolder = '{localappdata}\LGKeys'; { Also in src/win/mod.rs. }
 
 var
@@ -365,6 +366,7 @@ begin
   if IsAbsolute(Folder) then
   begin
     DeleteFile(AddBackslash(Folder) + SettingsFile);
+    DeleteFile(AddBackslash(Folder) + DamagedFile);
     RemoveDir(Folder); { Does nothing unless it is empty. }
   end;
   DeleteTVs;

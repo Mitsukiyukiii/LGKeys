@@ -17,21 +17,32 @@ There is no published installer yet. When there is, it will be a normal setup wi
 
 For a silent install, run the setup file with `/VERYSILENT /SUPPRESSMSGBOXES`. Add `/DIR="path"` or `/SETTINGSDIR="path"` to choose the folders, `/TASKS=startup` to start LGKeys at sign-in, and `/INSTALLCOMPANION` to add LGTV Companion.
 
+Unfinished work happens on the [`dev` branch](https://github.com/Mitsukiyukiii/LGKeys/tree/dev) and may not work.
+
 ## Use
 
 Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
 
-- Drag the slider and release to apply, or click a shade. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
+- Drag the slider, or click a shade. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. The window shows the TV model when available.
+- **Advanced** lists what is planned. None of it works yet.
 - **Retry** appears if the TV does not respond or keeps another value. It repeats the last request.
 - Close the window or press **Esc** to keep the hotkeys running. Click the TV icon in the system tray to reopen it.
-- **Settings** has starting at sign-in, dark or light, a manual TV check and **Exit**, which releases the hotkeys. A shade marked **Shortcut in use** means another app has that hotkey.
+- **Settings** has starting at sign-in, appearance, slider snapping, the TV's details, **Disconnect** and **Exit**, which releases the hotkeys. A shade marked **Hotkey in use** means another app has those keys.
 - Sign-in startup is optional and uses the current executable path. Turn it off before moving or deleting the app. For a silent launch, use `LGKeys.exe --tray`.
 
-Hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For minimum brightness, press the key left of **1** without Shift.
+### Hotkeys
+
+By default, hold **Ctrl + Alt** and tap a top-row key on a US keyboard. For minimum brightness, press the key left of **1** without Shift.
 
 | Key | Grave / tilde | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Brightness | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 |
+
+**Ctrl + Alt + plus** and **Ctrl + Alt + minus** move the brightness by 10. Quick taps add up, and the TV only gets the last value.
+
+**Settings → Hotkeys** changes the brightness and the keys of each one, and **Reset** puts either back. Keys need Ctrl, Alt or Win, except F13 to F24, which work alone. **Export** saves your hotkeys, appearance and slider choice to a JSON file you can share or import on another PC.
+
+LGKeys keeps its own copy in `%APPDATA%\LGKeys\LGKeys settings.json`, or in the folder you chose during setup. Neither file holds anything about your TV, its address or its pairing. If a folder you chose goes missing, LGKeys says so and uses the defaults without saving until it is back.
 
 ## TV connection
 

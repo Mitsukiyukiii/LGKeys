@@ -3,18 +3,21 @@ import "./fonts/Archivo-Regular.ttf";
 import "./fonts/Archivo-SemiBold.ttf";
 import "./fonts/ArchivoSemiCondensed-SemiBold.ttf";
 import { Look, Label, Press, Action, Choice, Dropdown, Link, TvOption, Toggle, Tab, Heading, Row } from "./parts.slint";
+import { AddTv, AddStep, FoundTv } from "./add-tv.slint";
 
-export { Look, TvOption }
+import { HotkeysTab, HotkeyView } from "./shortcuts.slint";
+
+export { Look, HotkeyView, TvOption, AddStep, FoundTv }
 
 component Shade inherits Press {
-    in property <int> level;
-    in property <string> key;
-    in property <bool> free: true;
+    in property <HotkeyView> hotkey;
     in property <bool> current;
+    property <int> level: root.hotkey.amount;
+    property <bool> free: root.hotkey.free;
     property <int> gray: round(12 + root.level * 2.38);
     property <color> on-shade: root.gray < 118 ? white : black;
     accessible-role: button;
-    accessible-label: "Set brightness to " + root.level + (root.free ? ", Ctrl Alt " + root.key : ", shortcut used by another app");
+    accessible-label: "Set brightness to " + root.level + (root.free ? ", " + root.hotkey.keys : ", hotkey used by another app");
     accessible-action-default => {
         root.clicked();
     }
@@ -48,7 +51,9 @@ component Shade inherits Press {
     Label {
         x: 9px;
         y: parent.height - 41px;
-        text: root.free ? "Ctrl Alt" : "Shortcut";
+        width: parent.width - 11px;
+        overflow: elide;
+        text: root.free ? root.hotkey.top : "Hotkey";
         font-size: 13px;
         color: root.on-shade;
     }
@@ -56,7 +61,9 @@ component Shade inherits Press {
     Label {
         x: 9px;
         y: parent.height - 25px;
-        text: root.free ? root.key : "in use";
+        width: parent.width - 11px;
+        overflow: elide;
+        text: root.free ? root.hotkey.bottom : "in use";
         font-size: 13px;
         color: root.on-shade;
     }
@@ -222,6 +229,10 @@ export component PanelWindow inherits Window {
     in property <string> ip;
     in property <string> mac;
     in property <[TvOption]> tvs;
+    in property <AddStep> add-step;
+    in property <string> adding;
+    in property <[FoundTv]> found;
+    in property <bool> can-add;
     // -1 until one is picked
     in property <int> tv;
     in property <string> connection;
@@ -231,7 +242,12 @@ export component PanelWindow inherits Window {
     in property <bool> offline;
     in property <int> level;
     in property <bool> known;
-    in property <[bool]> free;
+    // The shades in order, then down and up.
+    in property <[HotkeyView]> hotkeys;
+    in-out property <int> hotkey;
+    in property <bool> capturing;
+    in property <string> hotkey-note;
+    in property <bool> hotkey-note-bad;
     in property <bool> at-sign-in;
     in property <string> version;
     in property <bool> snap;
@@ -250,7 +266,20 @@ export component PanelWindow inherits Window {
     callback resized(bool);
     callback toggle-sign-in();
     callback choose-appearance(int);
+    callback select-hotkey(int);
+    callback change-amount(int);
+    callback capture();
+    callback reset-amount();
+    callback reset-keys();
+    callback reset-hotkeys();
+    callback export-file();
+    callback import-file();
     callback toggle-snap();
+    callback search-tvs();
+    callback look-up-tv(string);
+    callback pair-tv(int);
+    callback retry-pairing();
+    callback cancel-adding();
     callback choose-tv(int);
     callback open-companion-page();
     callback feedback();
@@ -419,14 +448,12 @@ export component PanelWindow inherits Window {
             y: 244px;
             width: self.column;
             height: 86px;
-            level: i * 10;
-            key: i == 0 ? "~" : "" + mod(i, 10);
-            free: root.free[i];
-            current: root.known && root.level == i * 10;
+            hotkey: root.hotkeys[i];
+            current: root.known && root.level == self.hotkey.amount;
             enabled: !root.offline;
             opacity: root.offline ? 0.4 : 1;
             clicked => {
-                root.apply(i * 10);
+                root.apply(self.hotkey.amount);
             }
         }
 
@@ -474,7 +501,7 @@ export component PanelWindow inherits Window {
                 height: 50px;
                 spacing: 24px;
 
-                for tab-name[i] in ["App", "TV connection"]: Tab {
+                for tab-name[i] in ["App", "TV connection", "Hotkeys"]: Tab {
                     text: tab-name;
                     on: root.tab == i;
                     clicked => {
@@ -587,14 +614,14 @@ export component PanelWindow inherits Window {
                 }
             }
 
-            if root.tab == 1: VerticalLayout {
+            if root.tab == 1 && root.add-step == AddStep.closed: VerticalLayout {
                 x: 28px;
                 y: 57px;
                 width: 390px;
                 alignment: start;
 
                 Heading {
-                    text: "Connected TV";
+                    text: root.offline ? "TV" : "Connected TV";
                 }
 
                 Row {
@@ -618,7 +645,7 @@ export component PanelWindow inherits Window {
                 }
             }
 
-            if root.tab == 1: VerticalLayout {
+            if root.tab == 1 && root.add-step == AddStep.closed: VerticalLayout {
                 x: 462px;
                 y: 57px;
                 width: 390px;
@@ -647,8 +674,10 @@ export component PanelWindow inherits Window {
 
                         Action {
                             text: "Add TV";
-                            // Not connected until pairing is settled.
-                            enabled: false;
+                            enabled: root.can-add;
+                            clicked => {
+                                root.search-tvs();
+                            }
                         }
 
                         Action {
@@ -663,6 +692,67 @@ export component PanelWindow inherits Window {
                         }
                     }
                 }
+            }
+
+            if root.tab == 1 && root.add-step != AddStep.closed: AddTv {
+                x: 28px;
+                y: 57px;
+                width: 824px;
+                height: 225px;
+                step: root.add-step;
+                found: root.found;
+                name: root.adding;
+                search => {
+                    root.search-tvs();
+                }
+                look-up(address) => {
+                    root.look-up-tv(address);
+                }
+                pair(i) => {
+                    root.pair-tv(i);
+                }
+                retry => {
+                    root.retry-pairing();
+                }
+                cancel => {
+                    root.cancel-adding();
+                }
+            }
+        }
+
+        if root.section == 1 && root.tab == 2: HotkeysTab {
+            x: 28px;
+            y: 417px;
+            width: 824px;
+            height: 228px;
+            hotkeys: root.hotkeys;
+            selected: root.hotkey;
+            capturing: root.capturing;
+            note: root.hotkey-note;
+            note-bad: root.hotkey-note-bad;
+            select(index) => {
+                root.select-hotkey(index);
+            }
+            change-amount(amount) => {
+                root.change-amount(amount);
+            }
+            capture => {
+                root.capture();
+            }
+            reset-amount => {
+                root.reset-amount();
+            }
+            reset-keys => {
+                root.reset-keys();
+            }
+            reset-all => {
+                root.reset-hotkeys();
+            }
+            export-file => {
+                root.export-file();
+            }
+            import-file => {
+                root.import-file();
             }
         }
 

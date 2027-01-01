@@ -6,6 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     env,
     mem::{size_of, zeroed},
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::mpsc,
 };
@@ -23,13 +24,17 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
-use ui::{Look, PanelWindow, TvOption};
+#[cfg(test)]
+use ui::{AddStep, FoundTv};
+use ui::{HotkeyView, Look, PanelWindow, TvOption};
 
+mod keys;
 mod logo;
 mod package;
 #[cfg(test)]
 mod screens;
 mod settings;
+mod store;
 mod tray;
 
 // packaging/installer.iss finds the running app by this class name.
@@ -40,7 +45,6 @@ const SHOW: u32 = WM_APP + 2;
 const RESULT: u32 = WM_APP + 3;
 // Posted by packaging/installer.iss. WM_CLOSE only hides the panel.
 const QUIT: u32 = WM_APP + 5;
-const BASE: usize = 0x4700;
 const COMMIT: usize = 1;
 const FRONT: usize = 2;
 const WATCH: usize = 3;
@@ -55,7 +59,8 @@ struct App {
     icon: Cell<HICON>,
     taskbar_created: u32,
     has_icon: Cell<bool>,
-    keys: Vec<usize>,
+    keys: keys::Keys,
+    store: store::Store,
     panel: RefCell<Panel>,
     tx: mpsc::Sender<Request>,
     events: mpsc::Receiver<Event>,
@@ -218,8 +223,10 @@ impl App {
     }
 
     unsafe fn restyle(&self) {
-        self.ui.set_appearance(settings::appearance() as i32);
-        self.look(settings::light());
+        let choices = self.store.get();
+        self.ui.set_appearance(choices.appearance as i32);
+        self.ui.set_snap(choices.snap);
+        self.look(settings::light(choices.appearance));
     }
 
     unsafe fn show_tvs(&self) {
@@ -312,6 +319,10 @@ impl App {
     }
 
     unsafe fn open(&self) {
+        if self.store.recover() {
+            self.apply_settings();
+            self.note("Your saved settings are back", false);
+        }
         let window = self.ui.window();
         if !window.is_visible() {
             self.ui.set_at_sign_in(settings::at_sign_in());
@@ -375,7 +386,10 @@ impl App {
     unsafe fn message(&self, msg: u32, wp: usize, lp: isize) -> isize {
         let h = self.hwnd;
         match msg {
-            WM_HOTKEY if self.keys.contains(&wp) => self.send(Some(value(wp - BASE))),
+            WM_HOTKEY => self.hotkey(wp),
+            keys::CAUGHT => self.key_caught(wp, lp),
+            keys::DIALOG => self.dialog(wp),
+            WM_TIMER if wp == keys::CAPTURE => self.watch_capture(),
             WM_TIMER if wp == COMMIT => self.commit(),
             WM_TIMER if wp == FRONT => self.bring_to_front(),
             WM_TIMER if wp == WATCH => self.watch(),
@@ -412,6 +426,9 @@ impl App {
                                 }
                                 self.sync();
                                 self.update_tray();
+                                if self.panel.borrow().status == Status::Preview {
+                                    self.pause_then_commit();
+                                }
                             }
                         }
                     }
@@ -442,9 +459,7 @@ impl App {
             WM_CLOSE => self.hide(),
             WM_DESTROY => {
                 self.notify(NIM_DELETE);
-                for &id in &self.keys {
-                    UnregisterHotKey(h, id as i32);
-                }
+                self.release_keys();
                 DestroyIcon(self.icon.get());
                 let _ = slint::quit_event_loop();
             }
@@ -454,6 +469,7 @@ impl App {
     }
 
     fn connect(&'static self) {
+        self.connect_keys();
         let ui = &self.ui;
         unsafe {
             ui.on_commit(|| self.commit());
@@ -465,16 +481,18 @@ impl App {
             ui.on_resized(|settings| self.resized(settings));
             ui.on_toggle_sign_in(|| self.toggle_sign_in());
             ui.on_choose_appearance(|choice| {
-                settings::set_appearance(match choice {
-                    1 => settings::Appearance::Light,
-                    2 => settings::Appearance::Dark,
-                    _ => settings::Appearance::System,
-                });
-                self.restyle();
+                let mut choices = self.store.get();
+                choices.appearance = match choice {
+                    1 => shortcuts::Appearance::Light,
+                    2 => shortcuts::Appearance::Dark,
+                    _ => shortcuts::Appearance::System,
+                };
+                self.use_settings(choices, "");
             });
             ui.on_toggle_snap(|| {
-                settings::set_snap(!settings::snap());
-                self.ui.set_snap(settings::snap());
+                let mut choices = self.store.get();
+                choices.snap = !choices.snap;
+                self.use_settings(choices, "");
             });
             ui.on_open_companion_page(|| {
                 browse(w!("https://github.com/JPersson77/LGTVCompanion"));
@@ -515,7 +533,7 @@ pub fn run() -> Result<(), String> {
         }
         let folder = folders::local().ok_or("Windows’ app data folder is unavailable.")?;
         let tvs = tvs::Tvs::new(
-            store::Store::new(folder.join("LGKeys").join("TVs.json")),
+            crate::store::Store::new(folder.join("LGKeys").join("TVs.json")),
             companion::Companion::standard(),
             settings::tv(),
             settings::set_tv,
@@ -553,19 +571,6 @@ pub fn run() -> Result<(), String> {
             return Err("Could not start LGKeys.".into());
         }
         let ui = PanelWindow::new().map_err(|e| format!("Could not create the window: {e}"))?;
-        let keys: Vec<_> = KEYS
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &key)| {
-                let id = BASE + i;
-                (RegisterHotKey(hwnd, id as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key) != 0)
-                    .then_some(id)
-            })
-            .collect();
-        let free: Vec<bool> = (0..KEYS.len())
-            .map(|i| keys.contains(&(BASE + i)))
-            .collect();
-        ui.set_free(ModelRc::new(VecModel::from(free)));
         ui.set_app_icon(picture(64, &logo::tile(64)));
         ui.set_name("LG TV".into());
         ui.set_model("Unknown".into());
@@ -584,13 +589,15 @@ pub fn run() -> Result<(), String> {
             let tv = backend::Backend::new(direct::Dialer::new(shared));
             worker(tv, rx, post);
         });
+        let (store, problem) = store::Store::open();
         let a: &'static App = Box::leak(Box::new(App {
             hwnd,
             ui,
             icon: Cell::new(icon),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             has_icon: Cell::new(false),
-            keys,
+            keys: keys::Keys::default(),
+            store,
             panel: RefCell::new(Panel::new()),
             tx,
             events,
@@ -601,12 +608,16 @@ pub fn run() -> Result<(), String> {
         }));
         APP.with(|slot| slot.set(Some(a)));
         a.connect();
-        a.restyle();
-        a.ui.set_snap(settings::snap());
+        a.apply_settings();
         a.sync();
         a.has_icon.set(a.notify(NIM_ADD));
         let quiet = env::args_os().any(|arg| arg == "--tray") || package::started_at_sign_in();
-        if !quiet || !a.has_icon.get() || a.keys.len() != KEYS.len() {
+        if let Some(why) = &problem {
+            a.ui.set_section(1);
+            a.ui.set_tab(keys::HOTKEYS_TAB);
+            a.note(why, true);
+        }
+        if !quiet || !a.has_icon.get() || !a.keys.all_free() || problem.is_some() {
             a.open();
         }
         slint::run_event_loop_until_quit().map_err(|e| format!("The LGKeys window stopped: {e}"))

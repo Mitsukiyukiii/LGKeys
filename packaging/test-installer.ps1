@@ -115,9 +115,11 @@ Assert ((Get-Content "$tvs\TVs.json" -Raw) -eq 'paired') 'The saved TVs were del
 Write-Output 'PASS interactive uninstall keeps settings by default'
 
 Install-Quietly @()
+[IO.File]::WriteAllText("$mine\LGKeys settings (damaged).json", 'old')
 [IO.File]::WriteAllText("$tvs\notes.txt", 'mine')
 Use-Uninstaller 'uninstall-delete' $app $true
 Assert (-not (Test-Path "$mine\$file")) 'The settings file is still there'
+Assert (-not (Test-Path "$mine\LGKeys settings (damaged).json")) 'The damaged copy is still there'
 Assert ((Get-Content "$mine\diary.txt" -Raw) -eq 'mine') 'An unrelated file was deleted'
 Assert (((Get-ChildItem $tvs).Name -join ' ') -eq 'notes.txt') "Left in the folder of saved TVs: $((Get-ChildItem $tvs).Name)"
 Assert (-not (Test-Path $own)) 'The registry settings are still there'
