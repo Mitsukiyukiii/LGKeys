@@ -1,6 +1,6 @@
 //! The TVs LGKeys can control: its own, then the ones another source knows.
 //!
-//! The window uses `list`, `active`, `select`, `forget` and `stamp`. After `select`
+//! The window uses `list`, `active_in`, `select_from` and `stamp`. After a choice
 //! it sends a `Link::Renew` request, and only then does the worker switch. A
 //! brightness change that was already queued therefore never reaches the new TV.
 //! `add` finds and pairs new TVs.
@@ -137,6 +137,8 @@ struct Choice {
     // What the window shows, and what the worker's connection uses.
     selected: Option<String>,
     connected: Option<String>,
+    // No earlier TV existed. Don't send old requests to the first one just added.
+    first_pending: bool,
 }
 
 struct Inner {
@@ -163,6 +165,7 @@ impl Tvs {
             choice: Mutex::new(Choice {
                 selected: remembered.clone(),
                 connected: remembered,
+                first_pending: false,
             }),
             remember,
         }))
@@ -202,9 +205,29 @@ impl Tvs {
     }
 
     /// The selected TV, or the first usable one when none was ever selected.
+    #[cfg(test)]
     pub(crate) fn active(&self) -> Option<Tv> {
-        let selected = self.choice().selected.clone();
-        pick(&self.read().0, selected.as_deref()).ok().cloned()
+        self.active_in(&self.read().0).cloned()
+    }
+
+    pub(crate) fn active_in<'a>(&self, list: &'a [Tv]) -> Option<&'a Tv> {
+        pick(list, self.choice().selected.as_deref()).ok()
+    }
+
+    pub(crate) fn selected(&self, id: &str) -> bool {
+        self.choice().selected.as_deref() == Some(id)
+    }
+
+    /// Use the IDs displayed in the menu, even if a source has since reordered them.
+    pub(crate) fn select_from(&self, options: &[Tv], index: i32) -> bool {
+        let Some(tv) = usize::try_from(index).ok().and_then(|i| options.get(i)) else {
+            return false;
+        };
+        if tv.problem.is_some() {
+            return false;
+        }
+        self.select(&tv.id);
+        true
     }
 
     /// Takes effect at the next `Link::Renew` and is remembered.
@@ -226,17 +249,25 @@ impl Tvs {
 
     /// Keeps a new pairing and returns the TV's identity.
     pub(crate) fn save(&self, name: &str, mut pairing: Pairing) -> Result<String, Failure> {
+        let mut choice = self.choice();
+        let list = self.read().0;
         // Another source may know the TV's other network adapter as well.
-        for tv in self.read().0 {
+        for tv in &list {
             if share(&tv.macs, &pairing.macs) {
-                for mac in tv.macs {
+                for &mac in &tv.macs {
                     if !pairing.macs.contains(&mac) {
                         pairing.macs.push(mac);
                     }
                 }
             }
         }
-        self.0.store.save(name, &pairing)
+        let id = self.0.store.save(name, &pairing)?;
+        // A new pairing can displace the default TV at the top of the list.
+        if choice.connected.is_none() && !choice.first_pending {
+            choice.connected = pick(&list, None).ok().map(|tv| tv.id.clone());
+            choice.first_pending = choice.connected.is_none();
+        }
+        Ok(id)
     }
 
     /// The worker's side of `select`. True when the next connection is to another TV.
@@ -244,14 +275,19 @@ impl Tvs {
         let mut choice = self.choice();
         let changed = choice.connected != choice.selected;
         choice.connected = choice.selected.clone();
+        choice.first_pending = false;
         changed
     }
 
     /// The TV to connect to, by identity, and how to reach it.
     pub(crate) fn load(&self) -> Result<(String, Route), Failure> {
-        let connected = self.choice().connected.clone();
+        let choice = self.choice();
+        if choice.first_pending {
+            return Err(Failure::NotPaired);
+        }
         let (list, unread) = self.read();
-        let tv = pick(&list, connected.as_deref()).map_err(|e| unread.unwrap_or(e))?;
+        let tv = pick(&list, choice.connected.as_deref()).map_err(|e| unread.unwrap_or(e))?;
+        drop(choice);
         if let Some(problem) = tv.problem {
             return Err(problem);
         }

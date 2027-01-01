@@ -297,6 +297,9 @@ export component PanelWindow inherits Window {
     forward-focus: dimmer;
 
     function toggle(section: int) {
+        if (root.section == 1 && root.tab == 1) {
+            root.cancel-adding();
+        }
         if (root.section == section) {
             root.section = 0;
             root.resized(false);
@@ -505,6 +508,9 @@ export component PanelWindow inherits Window {
                     text: tab-name;
                     on: root.tab == i;
                     clicked => {
+                        if (root.tab == 1 && i != 1) {
+                            root.cancel-adding();
+                        }
                         root.tab = i;
                     }
                 }

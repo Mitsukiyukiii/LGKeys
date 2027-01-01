@@ -65,7 +65,6 @@ impl Direct for WebOs {
 }
 
 /// Connects to a TV that is not paired yet.
-#[cfg_attr(not(test), allow(dead_code))] // Not in the window yet.
 pub(crate) struct Unpaired;
 
 impl Dial for Unpaired {

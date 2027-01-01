@@ -4,9 +4,9 @@ use super::*;
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-        Platform, WindowAdapter, WindowEvent,
+        Platform, PointerEventButton, WindowAdapter, WindowEvent,
     },
-    PhysicalSize, PlatformError, Rgb8Pixel,
+    LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel,
 };
 use std::{fs, rc::Rc};
 
@@ -14,6 +14,50 @@ struct Offscreen(Rc<MinimalSoftwareWindow>);
 impl Platform for Offscreen {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         Ok(self.0.clone())
+    }
+}
+
+fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        window.dispatch_event_with_result(event).unwrap();
+    }
+}
+
+fn check_tv_controls(ui: &PanelWindow, window: &MinimalSoftwareWindow) {
+    let chosen = Rc::new(Cell::new(None));
+    let result = chosen.clone();
+    ui.on_choose_tv(move |i| result.set(Some(i)));
+    // Switch TV, then the current row, another row and a disabled row.
+    for (y, expected) in [(506., Some(0)), (538., Some(1)), (570., None)] {
+        click(window, 715., 471.);
+        click(window, 715., y);
+        assert_eq!(chosen.take(), expected);
+    }
+    click(window, 440., 470.); // Dismiss the popup.
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    ui.on_search_tvs(move || count.set(count.get() + 1));
+    click(window, 675., 517.);
+    assert_eq!(calls.get(), 1);
+
+    // Leave Add TV through a tab, Advanced or the Settings toggle.
+    let cancellations = Rc::new(Cell::new(0));
+    let count = cancellations.clone();
+    ui.on_cancel_adding(move || count.set(count.get() + 1));
+    for (i, (x, y)) in [(40., 385.), (790., 165.), (675., 165.)]
+        .into_iter()
+        .enumerate()
+    {
+        ui.set_section(1);
+        ui.set_tab(1);
+        ui.set_add_step(AddStep::Searching);
+        click(window, x, y);
+        assert_eq!(cancellations.get(), i + 1);
     }
 }
 
@@ -44,7 +88,7 @@ fn draw_all() {
         custom[slot].combo = shortcuts::Combo { mods, key };
     }
     ui.set_name("LG G5".into());
-    ui.set_model("OLED55G5WUA".into());
+    ui.set_model("OLED55G5WUA.DUSQDJR".into());
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     // Made-up addresses: these pictures are public.
     ui.set_tv_name("Living room".into());
@@ -58,6 +102,7 @@ fn draw_all() {
             })
             .to_vec(),
     )));
+    ui.set_tv(0);
     ui.set_at_sign_in(true);
     ui.show().unwrap();
     let scale = 1.5;
@@ -102,6 +147,7 @@ fn draw_all() {
         ("add-searching", false, Status::Ready, 1, 1),
         ("add-found", false, Status::Ready, 1, 1),
         ("add-none", false, Status::Ready, 1, 1),
+        ("add-connecting", false, Status::Ready, 1, 1),
         ("add-accept", false, Status::Ready, 1, 1),
         ("add-declined", false, Status::Ready, 1, 1),
         ("add-no-answer", true, Status::Ready, 1, 1),
@@ -136,6 +182,7 @@ fn draw_all() {
             "add-searching" => AddStep::Searching,
             "add-found" => AddStep::Found,
             "add-none" => AddStep::None,
+            "add-connecting" => AddStep::Connecting,
             "add-accept" => AddStep::Accept,
             "add-declined" => AddStep::Declined,
             "add-no-answer" => AddStep::NoAnswer,
@@ -169,6 +216,9 @@ fn draw_all() {
             bitmap(&pixels, width, height),
         )
         .unwrap();
+        if name == "settings-tv" {
+            check_tv_controls(&ui, &window);
+        }
     }
 }
 

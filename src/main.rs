@@ -297,8 +297,7 @@ enum Event {
     // Empty after switching to another TV.
     Model(String),
     // Progress of finding or pairing a TV.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Adding(add::Adding),
+    Adding(usize, add::Adding),
 }
 
 // Keep only the final value of a burst. Bound the quiet period for sustained input.

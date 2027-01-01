@@ -107,7 +107,7 @@ impl Room {
     }
     fn next(&self) -> Adding {
         match self.events.recv_timeout(Duration::from_secs(10)) {
-            Ok(Event::Adding(state)) => state,
+            Ok(Event::Adding(_, state)) => state,
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -159,6 +159,25 @@ fn search_lists_each_tv_once_from_every_adapter() {
     // Looking never contacts a TV.
     assert!(room.phone.dialed.lock().unwrap().is_empty());
     room.quiet();
+}
+
+#[test]
+fn queued_results_expire_even_if_cancel_arrives_after_search() {
+    let room = Room::new(&[], false);
+    room.adder.search();
+    assert_eq!(room.next(), Adding::Searching);
+    let Event::Adding(job, Adding::Found(_)) =
+        room.events.recv_timeout(Duration::from_secs(10)).unwrap()
+    else {
+        panic!("expected search results");
+    };
+    assert!(room.adder.current(job));
+    room.adder.cancel();
+    assert!(!room.adder.current(job));
+    room.adder.search();
+    assert_eq!(room.next(), Adding::Searching);
+    assert!(!room.adder.current(job));
+    assert_eq!(room.next(), Adding::Found(vec![]));
 }
 
 #[test]

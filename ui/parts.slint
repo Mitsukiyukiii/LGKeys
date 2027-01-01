@@ -286,9 +286,7 @@ export component Dropdown inherits Press {
     function pick(i: int) {
         if (i >= 0 && i < root.options.length && root.options[i].available) {
             list.close();
-            if (i != root.current) {
-                root.chosen(i);
-            }
+            root.chosen(i);
         }
     }
 

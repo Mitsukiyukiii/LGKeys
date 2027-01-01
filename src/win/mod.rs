@@ -24,10 +24,9 @@ use windows_sys::{
 mod ui {
     slint::include_modules!();
 }
-#[cfg(test)]
-use ui::{AddStep, FoundTv};
-use ui::{HotkeyView, Look, PanelWindow, TvOption};
+use ui::{AddStep, FoundTv, HotkeyView, Look, PanelWindow, TvOption};
 
+mod adding;
 mod keys;
 mod logo;
 mod package;
@@ -68,6 +67,9 @@ struct App {
     position: Cell<Option<PhysicalPosition>>,
     lifted: Cell<i32>,
     tvs: tvs::Tvs,
+    options: RefCell<Vec<tvs::Tv>>,
+    adder: add::Adder<lan::Windows, direct::Unpaired>,
+    adding: RefCell<adding::Search>,
     // From when the list of TVs was last shown.
     stamp: Cell<tvs::Stamp>,
 }
@@ -232,8 +234,7 @@ impl App {
     unsafe fn show_tvs(&self) {
         self.stamp.set(self.tvs.stamp());
         let list = self.tvs.list().unwrap_or_default();
-        let active = self.tvs.active();
-        let tv = active.as_ref();
+        let tv = self.tvs.active_in(&list);
         let current = list.iter().position(|other| Some(other) == tv);
         let known = |text: Option<String>| text.unwrap_or_else(|| "Unknown".into()).into();
         self.ui.set_tv_name(known(tv.map(|tv| tv.name.clone())));
@@ -248,14 +249,11 @@ impl App {
         });
         self.ui
             .set_tvs(ModelRc::new(VecModel::from(options.collect::<Vec<_>>())));
+        self.options.replace(list);
     }
 
     unsafe fn choose_tv(&self, index: i32) {
-        let list = self.tvs.list().unwrap_or_default();
-        if let Some(tv) = usize::try_from(index).ok().and_then(|i| list.get(i)) {
-            self.tvs.select(&tv.id);
-            self.ui.set_name("LG TV".into());
-            self.ui.set_model("Unknown".into());
+        if self.tvs.select_from(&self.options.borrow(), index) {
             self.show_tvs();
             self.reconnect();
         }
@@ -375,6 +373,7 @@ impl App {
     }
 
     unsafe fn hide(&self) {
+        self.cancel_adding();
         if !self.has_icon.get() {
             DestroyWindow(self.hwnd);
         } else if self.ui.window().is_visible() {
@@ -405,8 +404,7 @@ impl App {
                                 .set_name(format!("LG {}", short_model(&label)).into());
                             self.ui.set_model(label.into());
                         }
-                        // For the Add TV page, which is not there yet.
-                        Event::Adding(_) => {}
+                        Event::Adding(job, state) => self.progress(job, state),
                         Event::Checking(id) => {
                             let mut p = self.panel.borrow_mut();
                             if id == p.revision {
@@ -458,6 +456,7 @@ impl App {
             }
             WM_CLOSE => self.hide(),
             WM_DESTROY => {
+                self.adder.cancel();
                 self.notify(NIM_DELETE);
                 self.release_keys();
                 DestroyIcon(self.icon.get());
@@ -470,6 +469,7 @@ impl App {
 
     fn connect(&'static self) {
         self.connect_keys();
+        self.connect_adding();
         let ui = &self.ui;
         unsafe {
             ui.on_commit(|| self.commit());
@@ -579,13 +579,14 @@ pub fn run() -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         let address = hwnd as usize;
         let (out, events) = mpsc::channel();
+        let post = move |event: Event| {
+            if out.send(event).is_ok() {
+                PostMessageW(address as HWND, RESULT, 0, 0);
+            }
+        };
+        let adder = add::Adder::with(tvs.clone(), lan::Windows, direct::Unpaired, post.clone());
         let shared = tvs.clone();
         thread::spawn(move || {
-            let post = move |event: Event| {
-                if out.send(event).is_ok() {
-                    PostMessageW(address as HWND, RESULT, 0, 0);
-                }
-            };
             let tv = backend::Backend::new(direct::Dialer::new(shared));
             worker(tv, rx, post);
         });
@@ -604,6 +605,9 @@ pub fn run() -> Result<(), String> {
             position: Cell::new(None),
             lifted: Cell::new(0),
             tvs,
+            options: RefCell::default(),
+            adder,
+            adding: RefCell::default(),
             stamp: Cell::default(),
         }));
         APP.with(|slot| slot.set(Some(a)));

@@ -149,6 +149,40 @@ fn a_missing_or_unclear_choice_never_becomes_another_tv() {
 }
 
 #[test]
+fn the_menu_uses_displayed_ids_and_can_reconnect_the_same_tv() {
+    let (den, hall) = (tv("TV", &[A]), tv("TV", &[B]));
+    let (fake, tvs, _folder) = start(std::slice::from_ref(&den), Some(&den));
+    let menu = tvs.list().unwrap();
+    assert!(tvs.select_from(&menu, 0));
+    assert!(!tvs.switch());
+    fake.set(&[den.clone(), hall.clone(), unpaired("Other", &[C])]);
+    let menu = tvs.list().unwrap();
+    fake.set(&[hall.clone(), den]);
+    for index in [-1, 2, 3] {
+        assert!(!tvs.select_from(&menu, index));
+    }
+    assert!(tvs.select_from(&menu, 1));
+    assert!(tvs.selected(&hall.id));
+    assert!(tvs.switch());
+    assert_eq!(loaded(&tvs), Ok(hall.id));
+}
+
+#[test]
+fn adding_a_tv_never_redirects_a_pending_request() {
+    let den = tv("Den", &[A]);
+    for original in [&[][..], std::slice::from_ref(&den)] {
+        let (_, tvs, _folder) = start(original, None);
+        let before = loaded(&tvs);
+        let hall = tvs.save("Hall", own("ours", &[B])).unwrap();
+        tvs.select(&hall);
+        assert_eq!(active(&tvs).as_deref(), Some("Hall"));
+        assert_eq!(loaded(&tvs), before);
+        assert!(tvs.switch());
+        assert_eq!(loaded(&tvs), Ok(hall));
+    }
+}
+
+#[test]
 fn a_tv_in_both_places_shows_once_with_its_own_pairing() {
     let (fake, tvs, _folder) = start(&[tv("Den", &[A, B]), tv("Hall", &[C])], None);
     assert_eq!(key(&tvs).as_deref(), Ok("theirs"));
@@ -262,6 +296,30 @@ impl backend::Tv for Lent<'_> {
     fn disconnect(&mut self) -> bool {
         self.0.disconnect()
     }
+}
+
+#[test]
+fn choosing_the_current_tv_reopens_the_connection() {
+    let den = tv("Den", &[A]);
+    let (fake, tvs, _folder) = start(std::slice::from_ref(&den), Some(&den));
+    let calls = Calls::default();
+    let mut tv = Backend::new(Dial(tvs.clone(), calls.clone()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(backend::Tv::read(&mut tv, deadline), Ok(40));
+
+    assert!(tvs.select_from(&tvs.list().unwrap(), 0));
+    // The cached connection would still work. Only a fresh lookup can fail.
+    fake.break_it();
+    let (tx, rx) = mpsc::channel();
+    tx.send(crate::Panel::new().reconnect()).unwrap();
+    drop(tx);
+    let events = RefCell::new(Vec::new());
+    worker(Lent(&mut tv), rx, |e| events.borrow_mut().push(e));
+    assert_eq!(calls.borrow().len(), 1);
+    assert!(matches!(
+        events.into_inner().as_slice(),
+        [Event::Done(_, Err(Failure::Unavailable))]
+    ));
 }
 
 #[test]

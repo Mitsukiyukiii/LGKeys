@@ -5,7 +5,6 @@
 //! Each call returns at once and replaces the one before it. Progress arrives as
 //! `Event::Adding`. After `Adding::Paired` the TV is saved and selected, so the
 //! window sends `Link::Renew` as after any other choice.
-#![cfg_attr(not(test), allow(dead_code))] // The window does not use it yet.
 use crate::{
     parse_model,
     recovery::{locate, Lan, Seen, PROBE},
@@ -62,6 +61,7 @@ pub(crate) enum Stopped {
     NotSaved,
 }
 
+#[cfg(test)]
 impl Adding {
     /// Short enough for one line in the window.
     pub(crate) fn say(&self) -> &'static str {
@@ -192,6 +192,7 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
     }
 
     /// The same for a TV in the list, wherever it is now.
+    #[cfg(test)]
     pub(crate) fn pair_again(&self, id: &str) {
         let list = self.0.tvs.list().unwrap_or_default();
         let Some(tv) = list.into_iter().find(|tv| tv.id == id) else {
@@ -202,15 +203,20 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
         self.ask(tv.name, tv.ip, tv.macs);
     }
 
-    /// Does nothing when nothing is running. A TV accepted just before stays added.
+    /// Progress may still be queued after a search finishes or the window closes.
+    pub(crate) fn current(&self, number: usize) -> bool {
+        self.0.job().number == number
+    }
+
+    /// A TV accepted just before cancellation stays added.
     pub(crate) fn cancel(&self) {
         let mut job = self.0.job();
+        job.number += 1;
         if std::mem::take(&mut job.running) {
-            job.number += 1;
             if let Some(stop) = job.stop.take() {
                 stop();
             }
-            self.0.send(Adding::Stopped(Stopped::Cancelled));
+            self.0.send(job.number, Adding::Stopped(Stopped::Cancelled));
         }
     }
 
@@ -229,7 +235,7 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
         }
         job.number += 1;
         job.running = true;
-        self.0.send(first);
+        self.0.send(job.number, first);
         let (shared, number) = (self.0.clone(), job.number);
         drop(job);
         let started = thread::Builder::new().spawn(move || work(&shared, number));
@@ -244,8 +250,8 @@ impl<L: Lan, D: Dial> Shared<L, D> {
         self.job.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn send(&self, state: Adding) {
-        (self.send)(Event::Adding(state));
+    fn send(&self, number: usize, state: Adding) {
+        (self.send)(Event::Adding(number, state));
     }
 
     // Nothing from a replaced or cancelled job reaches the window or the saved TVs.
@@ -254,7 +260,7 @@ impl<L: Lan, D: Dial> Shared<L, D> {
         if job.number == number && job.running {
             job.running = false;
             job.stop = None;
-            self.send(state());
+            self.send(number, state());
         }
     }
 
@@ -302,7 +308,7 @@ impl<L: Lan, D: Dial> Shared<L, D> {
         let prompted = || {
             let job = self.job();
             if job.number == number {
-                self.send(Adding::Accept);
+                self.send(number, Adding::Accept);
             }
         };
         // Longer than the TV waits, so that it answers first.

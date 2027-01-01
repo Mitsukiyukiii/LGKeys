@@ -67,7 +67,7 @@ fn live_read_only() {
         adder.search();
         loop {
             match rx.recv_timeout(Duration::from_secs(10)).expect("search") {
-                Event::Adding(Adding::Found(found)) => {
+                Event::Adding(_, Adding::Found(found)) => {
                     let listed = found.iter().filter(|tv| tv.listed).count();
                     let models: Vec<_> = found.iter().map(|tv| tv.model.clone()).collect();
                     println!(
@@ -160,17 +160,18 @@ fn live_pairing() {
     adder.search();
     loop {
         match rx.recv_timeout(Duration::from_secs(140)).expect("no event") {
-            Event::Adding(Adding::Found(found)) => {
+            Event::Adding(_, Adding::Found(found)) => {
                 // Not a choice to make for someone else.
                 assert_eq!(found.len(), 1, "expected exactly one TV");
                 adder.pair(&found[0]);
             }
-            Event::Adding(Adding::Paired(_)) => break println!("paired"),
-            Event::Adding(state @ Adding::Stopped(_)) => panic!("{}", state.say()),
-            Event::Adding(state) => println!("{}", state.say()),
+            Event::Adding(_, Adding::Paired(_)) => break println!("paired"),
+            Event::Adding(_, state @ Adding::Stopped(_)) => panic!("{}", state.say()),
+            Event::Adding(_, state) => println!("{}", state.say()),
             _ => {}
         }
     }
+    tvs.switch();
     let mut tv = Backend::new(Dialer::new(tvs));
     println!("level {:?}", tv.read(deadline()));
     println!("model {:?}", tv.model(deadline()));
