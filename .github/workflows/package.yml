@@ -73,6 +73,11 @@ jobs:
         run: |
           try { ./packaging/test-installer.ps1 -Dist dist }
           catch { Write-Host "::error title=Test installer::$_"; exit 1 }
+      - name: Test one-line install
+        shell: powershell
+        run: |
+          try { ./packaging/test-install-script.ps1 -Setup (Get-Item dist/*-setup-x64.exe).FullName }
+          catch { Write-Host "::error title=One-line install::$_"; exit 1 }
       - name: Test LGTV Companion step
         shell: powershell
         run: |
