@@ -234,8 +234,7 @@ impl<L: Lan + Send + Sync + 'static, D: Dial + Send + Sync + 'static> Adder<L, D
         drop(job);
         let started = thread::Builder::new().spawn(move || work(&shared, number));
         if started.is_err() {
-            self.0
-                .finish(number, || Adding::Stopped(Stopped::NoAnswer));
+            self.0.finish(number, || Adding::Stopped(Stopped::NoAnswer));
         }
     }
 }

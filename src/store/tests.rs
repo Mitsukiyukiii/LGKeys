@@ -79,7 +79,10 @@ fn a_saved_tv_comes_back_and_its_key_is_not_readable_in_the_file() {
     assert_eq!(folder.names(), ["TVs.json"]);
 
     // Pairing again replaces the same TV, in the same place.
-    assert_eq!(store.save("Den", &pairing("new-key", &[A])), Ok(den.clone()));
+    assert_eq!(
+        store.save("Den", &pairing("new-key", &[A])),
+        Ok(den.clone())
+    );
     assert_eq!(store.list().unwrap()[0].id, den);
     assert_eq!(key(&store, &den).as_deref(), Ok("new-key"));
 

@@ -121,6 +121,11 @@ begin
     SuppressibleMsgBox('/SETTINGSDIR needs a full path.', mbError, MB_OK, IDOK);
 end;
 
+function AllowNext(Page: TWizardPage): Boolean;
+begin
+  Result := True;
+end;
+
 procedure InitializeWizard;
 begin
   OldSettings := SavedSettingsFolder;
@@ -129,6 +134,9 @@ begin
     'The file is called "' + SettingsFile + '".',
     False, 'LGKeys');
   SettingsPage.Add('');
+  { Setup's own check refuses a saved folder on a drive that is away. NextButtonClick
+    below does the checking. }
+  SettingsPage.OnNextButtonClick := @AllowNext;
   SettingsPage.Values[0] := ExpandConstant('{param:SETTINGSDIR|' + OldSettings + '}');
   CompanionPage := CreateInputOptionPage(wpSelectTasks, 'LGTV Companion (Optional)',
     'LGKeys works without it.',
@@ -242,6 +250,12 @@ begin
     Folder := ChosenSettingsFolder
   else
     Exit;
+  if not IsAbsolute(Folder) then
+  begin
+    SuppressibleMsgBox('Enter a full path, such as C:\LGKeys.', mbError, MB_OK, IDOK);
+    Result := False;
+    Exit;
+  end;
   Result := CanWriteTo(Folder);
   if Result then
     Exit;

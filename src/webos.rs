@@ -83,9 +83,7 @@ pub(crate) fn pair(
                     .map(str::to_owned)
                     .ok_or(PairError::Failed);
             }
-            (Some("error"), Some(at)) if at.elapsed() < GAVE_UP => {
-                return Err(PairError::Declined)
-            }
+            (Some("error"), Some(at)) if at.elapsed() < GAVE_UP => return Err(PairError::Declined),
             (Some("error"), Some(_)) => return Err(PairError::TimedOut),
             (Some("error"), None) => return Err(PairError::Refused),
             _ => return Err(PairError::Failed),

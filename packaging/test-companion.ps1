@@ -26,6 +26,8 @@ function Remove-Companion {
 
 Assert ((Get-Companion) -eq 'none') 'LGTV Companion is already on this machine'
 Assert (Test-Path $winget) 'winget is not on this machine'
+# Leftovers of an earlier test must not count here.
+Remove-Item $own -Recurse -ErrorAction SilentlyContinue
 
 Install-Quietly @()
 Assert ((Get-Companion) -eq 'none') 'A silent install added LGTV Companion without being asked'

@@ -141,10 +141,7 @@ fi
     fs::write(&exe, "#!/bin/sh\nexec sleep 3\n").unwrap();
     let t = Instant::now();
     assert_eq!(
-        backend::Tv::read(
-            &mut tool(&exe),
-            t + Duration::from_millis(80)
-        ),
+        backend::Tv::read(&mut tool(&exe), t + Duration::from_millis(80)),
         Err(Failure::Timeout)
     );
     assert!(t.elapsed() < Duration::from_secs(2));

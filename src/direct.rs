@@ -283,7 +283,9 @@ impl Socket {
             return Err(Failure::Timeout);
         }
         let timer = self.timer.as_ref().ok_or(Failure::Unavailable)?;
-        timer.send(Timer::Until(deadline)).map_err(|_| Failure::Timeout)?;
+        timer
+            .send(Timer::Until(deadline))
+            .map_err(|_| Failure::Timeout)?;
         let result = f();
         if timer.send(Timer::Idle).is_err() || Instant::now() >= deadline {
             Err(Failure::Timeout)

@@ -128,6 +128,9 @@ function Use-Wizard([string] $Name, [string] $Folder, [string] $Settings, [strin
             }
             Start-Sleep -Milliseconds 300
             $pages += $page
+            # Some words appear a moment after the page does.
+            $shown = Get-Shown $window
+            $text = ($shown | ForEach-Object { $_.Current.Name }) -join ' | '
             $labels = ($shown | Where-Object { $_.Current.ClassName -eq 'TNewStaticText' } | ForEach-Object { $_.Current.Name }) -join ' / '
             $script:wizard += "$($pages.Count). $page [$($next.Current.Name)] $labels"
             Save-Picture "$Name-$($pages.Count)-$page"

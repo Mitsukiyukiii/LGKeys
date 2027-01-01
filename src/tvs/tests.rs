@@ -102,7 +102,10 @@ fn loaded(tvs: &Tvs) -> Result<String, Failure> {
 fn nothing_remembered_uses_the_first_usable_tv() {
     let (fake, tvs, _folder) = start(&[], None);
     assert_eq!(tvs.list(), Ok(vec![]));
-    assert_eq!((active(&tvs), loaded(&tvs)), (None, Err(Failure::NotPaired)));
+    assert_eq!(
+        (active(&tvs), loaded(&tvs)),
+        (None, Err(Failure::NotPaired))
+    );
 
     // Shown, so that the window can offer to pair it.
     fake.set(&[unpaired("Den", &[A])]);

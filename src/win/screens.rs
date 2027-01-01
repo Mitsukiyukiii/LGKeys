@@ -8,7 +8,7 @@ use slint::{
     },
     PhysicalSize, PlatformError, Rgb8Pixel,
 };
-use std::{fs, rc::Rc};
+use std::{fs, path::PathBuf, rc::Rc};
 
 struct Offscreen(Rc<MinimalSoftwareWindow>);
 impl Platform for Offscreen {

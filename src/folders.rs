@@ -1,8 +1,6 @@
 //! Windows' data folders. Ask Windows, because a launcher can override the environment.
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
-use windows_sys::Win32::UI::Shell::{
-    SHGetFolderPathW, CSIDL_COMMON_APPDATA, CSIDL_LOCAL_APPDATA,
-};
+use windows_sys::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_COMMON_APPDATA, CSIDL_LOCAL_APPDATA};
 
 fn known(folder: u32) -> Option<PathBuf> {
     let mut dir = [0u16; 260];

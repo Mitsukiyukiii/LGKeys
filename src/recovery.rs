@@ -197,7 +197,13 @@ impl<L: Lan, D: Direct> Connector for Dialer<L, D> {
             return Err(Failure::Unavailable);
         }
         let moved = ip != saved.ip;
-        let session = self.direct.open(&Pairing { ip, ..saved.clone() }, end);
+        let session = self.direct.open(
+            &Pairing {
+                ip,
+                ..saved.clone()
+            },
+            end,
+        );
         if session.as_ref().err() == Some(&Failure::PairAgain) {
             self.tvs.refuse(&saved.key);
             self.stamp = self.tvs.stamp();

@@ -45,7 +45,8 @@ impl Companion {
     /// Where its installer puts things, whether or not it is there.
     #[cfg(windows)]
     pub(crate) fn standard() -> Self {
-        let programs = std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
+        let programs =
+            std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
         Self::new(
             crate::folders::shared()
                 .unwrap_or_default()

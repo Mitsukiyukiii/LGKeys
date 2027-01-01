@@ -21,10 +21,7 @@ fn each_pairing_keeps_its_first_certificate() {
     assert_eq!(webos.check_pin("one", vec![1]), Ok(()));
     assert_eq!(webos.check_pin("one", vec![1]), Ok(()));
     assert_eq!(webos.check_pin("two", vec![2]), Ok(()));
-    assert_eq!(
-        webos.check_pin("one", vec![2]),
-        Err(Failure::Unavailable)
-    );
+    assert_eq!(webos.check_pin("one", vec![2]), Err(Failure::Unavailable));
     assert_eq!(webos.check_pin("one", vec![1]), Ok(()));
 }
 

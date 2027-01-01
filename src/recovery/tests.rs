@@ -154,7 +154,10 @@ fn only_webos_search_responses_can_supply_hints() {
         let name = reply(&format!("DLNADeviceName.lge.com: {sent}\r\n{st}"));
         assert_eq!(name.as_deref(), Some(shown));
     }
-    let long = reply(&format!("DLNADeviceName.lge.com: {}\r\n{st}", "x".repeat(900)));
+    let long = reply(&format!(
+        "DLNADeviceName.lge.com: {}\r\n{st}",
+        "x".repeat(900)
+    ));
     assert_eq!(long.unwrap().len(), 48);
 }
 
@@ -338,12 +341,7 @@ esac
 "#;
     fs::write(&exe, code).unwrap();
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-    let tvs = Tvs::new(
-        f.folder.store(),
-        Companion::new(json, exe),
-        None,
-        |_| {},
-    );
+    let tvs = Tvs::new(f.folder.store(), Companion::new(json, exe), None, |_| {});
     let mut tv = Backend::new(Dialer::with(tvs, f.lan.clone(), f.transport.clone()));
     assert_eq!(tv.set(40, end()), Ok(()));
     assert_eq!(tv.read(end()), Ok(40));

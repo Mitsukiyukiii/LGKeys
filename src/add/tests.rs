@@ -81,11 +81,7 @@ struct Room {
 
 impl Room {
     fn new(replies: &[String], off: bool) -> Self {
-        let (folder, lan, other) = (
-            Folder::new(),
-            Arc::new(Network::default()),
-            Fake::default(),
-        );
+        let (folder, lan, other) = (Folder::new(), Arc::new(Network::default()), Fake::default());
         other.set(&[]);
         lan.answer(OLD, Some(MAC));
         let phone = Phone {
@@ -217,17 +213,14 @@ fn every_other_answer_saves_nothing() {
             Stopped::Declined,
         ),
         (
-            vec![error("403 Pairing rejected: blacklisted certificate detected")],
+            vec![error(
+                "403 Pairing rejected: blacklisted certificate detected",
+            )],
             false,
             false,
             Stopped::Refused,
         ),
-        (
-            vec![prompt(), accepted("")],
-            false,
-            true,
-            Stopped::NoAnswer,
-        ),
+        (vec![prompt(), accepted("")], false, true, Stopped::NoAnswer),
         (vec![], true, false, Stopped::NoAnswer),
     ] {
         let room = Room::new(&replies, off);

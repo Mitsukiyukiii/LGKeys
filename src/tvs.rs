@@ -110,7 +110,11 @@ fn find<'a>(list: &'a [Tv], id: &str) -> Option<&'a Tv> {
     if let Some(tv) = same.next() {
         return same.next().is_none().then_some(tv);
     }
-    let shares = |tv: &&Tv| tv.macs.iter().any(|mac| id.split('+').any(|m| m == hex(mac)));
+    let shares = |tv: &&Tv| {
+        tv.macs
+            .iter()
+            .any(|mac| id.split('+').any(|m| m == hex(mac)))
+    };
     let mut close = list.iter().filter(shares);
     let tv = close.next()?;
     close.next().is_none().then_some(tv)
