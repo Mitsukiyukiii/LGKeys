@@ -44,6 +44,11 @@ $server = Start-Job -ArgumentList $site {
 for ($i = 0; $i -lt 50; $i++) {
     try { Invoke-WebRequest "$base/good.ps1" -UseBasicParsing | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
 }
+if ($i -eq 50) {
+    Stop-Job $server
+    Remove-Job $server -Force
+    throw 'The local installer test server did not start'
+}
 
 function Invoke-OneLiner([string] $Shell, [string] $Page) {
     $ErrorActionPreference = 'Continue'
@@ -119,6 +124,7 @@ try {
     }
 
     # Cancelling the wizard installs nothing.
+    $env:LGKEYS_SILENT = $null
     $p = Start-Wizard 'powershell'
     Push-Button 'Next'
     Push-Button 'Cancel'
@@ -126,7 +132,8 @@ try {
     Wait-Wizard $p 'cancelled'
     Assert (-not (Test-Path $app)) 'A cancelled wizard installed LGKeys'
 
-    # Choose another folder, then go through to the end, which opens LGKeys.
+    # Zero must still open the wizard. Only 1 requests silent setup.
+    $env:LGKEYS_SILENT = '0'
     $app = Join-Path $env:RUNNER_TEMP 'Chosen folder\LGKeys'
     $p = Start-Wizard 'pwsh'
     Push-Button 'Next' # Welcome

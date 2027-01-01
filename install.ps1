@@ -13,6 +13,7 @@
     $url = "https://github.com/Mitsukiyukiii/LGKeys/releases/download/v$version/LGKeys-$version-setup-x64.exe"
 
     if (-not $sha256) { throw "LGKeys $version has not been released yet." }
+    $silent = $env:LGKEYS_SILENT -eq '1'
     if ([Environment]::OSVersion.Version.Build -lt 19041 -or -not [Environment]::Is64BitOperatingSystem) {
         throw 'LGKeys needs 64-bit Windows 10 version 2004 or later.'
     }
@@ -29,7 +30,7 @@
         }
 
         $options = @{ FilePath = $setup; PassThru = $true }
-        if ($env:LGKEYS_SILENT) { $options.ArgumentList = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" }
+        if ($silent) { $options.ArgumentList = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" }
         else { Write-Host "Opening the LGKeys setup wizard..." }
         try { $process = Start-Process @options }
         catch {
@@ -40,7 +41,7 @@
         if ($process.ExitCode) { throw "The installer stopped with code $($process.ExitCode). If LGKeys is open, exit it and try again." }
     }
     finally { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
-    if (-not $env:LGKEYS_SILENT) { Write-Host "Setup finished."; return } # The wizard offers to open LGKeys.
+    if (-not $silent) { Write-Host "Setup finished."; return } # The wizard offers to open LGKeys.
 
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F7A4944C-8782-41A7-97B2-02B660D28CAD}_is1'
     $app = Join-Path (Get-ItemProperty $key).InstallLocation 'LGKeys.exe'
