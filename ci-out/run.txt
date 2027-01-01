@@ -1,5 +1,5 @@
-size: 9.38 MB
-tray only: private 3 MB, working set 18.3 MB, cpu 0.03 s
+size: 9.51 MB
+tray only: private 3 MB, working set 18.3 MB, cpu 0.05 s
 alive after open: True
 open: private 5.2 MB, working set 24.7 MB, cpu 0.06 s
 --- simple
@@ -12,8 +12,8 @@ window 'LGKeys' 132,350,880,358
   Text '–' focus=False 160,398,150,142
   Text 'OLED brightness' focus=False 332,472,158,27
   Text 'LGTV Companion can’t start' focus=False 332,500,201,30
-  Button 'Retry' focus=True 543,501,58,28
-  Text 'Retry' focus=False 543,501,58,28
+  Button 'Retry' focus=True 543,499,72,32
+  Text 'Retry' focus=False 543,499,72,32
   Slider 'OLED brightness' focus=True 160,544,824,44
   Button 'Set brightness to 0, Ctrl Alt ~' focus=True 160,594,69,86
   Text '0' focus=False 169,601,14,26
@@ -59,8 +59,10 @@ window 'LGKeys' 132,350,880,358
   Text '100' focus=False 923,601,40,26
   Text 'Ctrl Alt' focus=False 923,639,39,15
   Text '0' focus=False 923,655,8,15
-  Button 'Settings' focus=True 872,486,112,44
-  Text 'Settings' focus=False 872,486,112,44
+  Button 'Settings' focus=True 752,499,112,32
+  Text 'Settings' focus=False 752,499,112,32
+  Button 'Advanced' focus=True 872,499,112,32
+  Text 'Advanced' focus=False 872,499,112,32
 window '' 0,0,16,16
 press Settings: ok
 --- settings
@@ -73,8 +75,8 @@ window 'LGKeys' 132,70,880,650
   Text '–' focus=False 160,118,150,142
   Text 'OLED brightness' focus=False 332,192,158,27
   Text 'LGTV Companion can’t start' focus=False 332,220,201,30
-  Button 'Retry' focus=True 543,221,58,28
-  Text 'Retry' focus=False 543,221,58,28
+  Button 'Retry' focus=True 543,219,72,32
+  Text 'Retry' focus=False 543,219,72,32
   Slider 'OLED brightness' focus=True 160,264,824,44
   Button 'Set brightness to 0, Ctrl Alt ~' focus=True 160,314,69,86
   Text '0' focus=False 169,321,14,26
@@ -120,34 +122,38 @@ window 'LGKeys' 132,70,880,650
   Text '100' focus=False 923,321,40,26
   Text 'Ctrl Alt' focus=False 923,359,39,15
   Text '0' focus=True 923,375,8,15
-  Button 'Settings' focus=True 872,206,112,44
-  Text 'Settings' focus=False 872,206,112,44
+  Button 'Settings' focus=True 752,219,112,32
+  Text 'Settings' focus=False 752,219,112,32
+  Button 'Advanced' focus=True 872,219,112,32
+  Text 'Advanced' focus=False 872,219,112,32
   TabItem 'App' focus=True 160,429,29,50
   Text 'App' focus=False 160,429,29,50
   TabItem 'TV connection' focus=True 213,429,97,50
   Text 'TV connection' focus=False 213,429,97,50
   Text 'App' focus=False 160,485,390,33
-  Text 'Start when I sign in' focus=False 160,532,324,18
-  CheckBox 'Start when I sign in' focus=True 498,518,52,44
-  Text 'Appearance' focus=False 160,578,236,18
-  Button 'Dark' focus=True 410,564,70,44
-  Text 'Dark' focus=False 410,564,70,44
-  Button 'Light' focus=True 480,564,70,44
-  Text 'Light' focus=False 480,564,70,44
+  Text 'Start when I sign in' focus=False 160,532,336,18
+  CheckBox 'Start when I sign in' focus=True 510,525,40,32
+  Text 'Appearance' focus=False 160,578,160,18
+  Button 'System' focus=True 334,571,72,32
+  Text 'System' focus=False 334,571,72,32
+  Button 'Light' focus=True 406,571,72,32
+  Text 'Light' focus=False 406,571,72,32
+  Button 'Dark' focus=True 478,571,72,32
+  Text 'Dark' focus=False 478,571,72,32
   Text 'Exit LGKeys' focus=False 160,616,264,18
   Text 'Hotkeys stop. Closing keeps them on.' focus=False 160,634,264,16
-  Button 'Exit' focus=True 438,610,112,44
-  Text 'Exit' focus=False 438,610,112,44
+  Button 'Exit' focus=True 438,617,112,32
+  Text 'Exit' focus=False 438,617,112,32
   Text 'About' focus=False 594,485,390,33
-  Text 'Version' focus=False 594,532,338,18
-  Text '0.3.0' focus=False 946,518,38,46
-  Text 'Based on' focus=False 594,570,245,18
-  Text 'By Jörgen Persson' focus=False 594,588,245,16
-  Text 'LGTV Companion' focus=False 853,564,131,46
-  Text 'Built with' focus=False 594,624,342,18
-  Text 'Slint' focus=False 950,610,34,46
-  Text 'License' focus=False 594,670,348,18
-  Text 'MIT' focus=False 956,656,28,46
+  Text 'Version' focus=False 594,532,54,18
+  Text '0.3.0' focus=False 662,518,38,46
+  Text 'Based on' focus=False 594,570,119,18
+  Text 'By Jörgen Persson' focus=False 594,588,119,16
+  Text 'LGTV Companion' focus=False 727,564,131,46
+  Text 'Built with' focus=False 594,624,65,18
+  Text 'Slint' focus=False 673,610,34,46
+  Text 'License' focus=False 594,670,56,18
+  Text 'MIT' focus=False 664,656,28,46
 window '' 0,0,16,16
 press Light: ok
 light saved: 1
@@ -155,12 +161,22 @@ press Start when I sign in: ok
 run key: "D:\a\LGKeys\LGKeys\target\release\LGKeys.exe" --tray
 press Start when I sign in: ok
 run key: 
+press TV connection: ok
+press Disconnect: ok
+press Reconnect: ok
+press Advanced: ok
+press Settings: ok
 press Settings: ok
 alive after Esc: True
 windows after Esc: Winit Thread Event Target
-hidden again: private 5.8 MB, working set 25.7 MB, cpu 0.12 s
+hidden again: private 6 MB, working set 26 MB, cpu 0.2 s
 cpu over 10 s hidden: 0 s
 press Settings: ok
-press Exit: ok
-exited: True code 0
+press Exit: not found
+exited: False code 
+press Settings: ok
+press Dark: ok
+dark saved: 0
+press System: ok
+system saved as: []
 
