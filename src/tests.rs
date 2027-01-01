@@ -334,3 +334,40 @@ fn worker_drops_the_connection_and_stays_quiet_until_reconnected() {
         (vec!["disconnect", "read"], 1)
     );
 }
+
+#[test]
+fn quick_taps_add_up_from_what_the_tv_reports() {
+    let mut p = Panel::new();
+    // Nothing has been asked yet, so there is nothing to wait for.
+    assert_eq!(p.step(10), Step::Read);
+    let r = p.request(None);
+    for _ in 0..4 {
+        assert_eq!(p.step(10), Step::Wait);
+    }
+    assert!(p.finish(r.revision, Ok(10)));
+    assert_eq!((p.status, p.level()), (Status::Preview, Some(50)));
+    for _ in 0..2 {
+        assert_eq!(p.step(10), Step::Hold);
+    }
+    assert_eq!(p.request(p.level()).target, Some(70));
+}
+
+#[test]
+fn taps_stop_at_the_ends_and_are_dropped_on_failure() {
+    let mut p = Panel::new();
+    let r = p.request(None);
+    p.step(-10);
+    p.finish(r.revision, Ok(5));
+    assert_eq!(p.level(), Some(0));
+    p.step(-10);
+    p.step(10);
+    assert_eq!(p.level(), Some(10));
+
+    let r = p.request(None);
+    p.step(10);
+    p.finish(r.revision, Err(Failure::Timeout));
+    assert_eq!(p.step(10), Step::Read);
+    let r = p.request(None);
+    p.finish(r.revision, Ok(20));
+    assert_eq!((p.status, p.shown()), (Status::Ready, Some(20)));
+}
