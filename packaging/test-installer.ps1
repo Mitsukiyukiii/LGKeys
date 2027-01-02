@@ -12,6 +12,10 @@ $tvs = Join-Path $env:LOCALAPPDATA 'LGKeys'
 
 $portable = Join-Path $env:RUNNER_TEMP 'portable'
 Expand-Archive (Get-Item "$Dist\*-portable-x64.zip").FullName $portable -Force
+$version = (Get-Item "$portable\LGKeys.exe").VersionInfo.ProductVersion
+$setupInfo = (Get-Item "$Dist\*-setup-x64.exe").VersionInfo
+Assert ($version -match '^\d+\.\d+\.\d+$') 'Missing major.minor.patch on the portable app'
+Assert ($setupInfo.ProductVersion.Trim() -eq $version) 'Setup and portable versions disagree'
 $p = Start-Process "$portable\LGKeys.exe" -PassThru
 Wait-Panel $true
 Stop-Process -Id $p.Id
@@ -23,6 +27,8 @@ Install-Quietly @('/TASKS=startup')
 Assert (Test-Path $shortcut) 'The Start menu shortcut is missing'
 Assert ((Get-Value $run LGKeys) -eq "`"$app\LGKeys.exe`" --tray") "Wrong sign-in entry: $(Get-Value $run LGKeys)"
 Assert ((Get-Value $entry DisplayName) -eq 'LGKeys') 'LGKeys has no entry in Installed apps'
+Assert ((Get-Value $entry DisplayVersion) -eq $version) 'Installed apps shows a different version'
+Assert ((Get-Item "$app\LGKeys.exe").VersionInfo.FileVersion -eq $version) 'Installed file version differs'
 Assert ((Get-Value $own SettingsFolder) -eq $settings) "Wrong default settings folder: $(Get-Value $own SettingsFolder)"
 Assert (Test-Path $settings) 'Setup did not create the default settings folder'
 Assert (-not (Test-Path "$settings\$file")) 'Setup wrote a settings file'

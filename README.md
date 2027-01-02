@@ -1,15 +1,24 @@
 # LGKeys
 
-> [!WARNING]
-> **This is a personal project, it is 100% vibe coded, and it is not ready for release.** I don't recommend using it yet. There is no download, things will break or change, and `main` may contain code that has not been tested on a real TV.
+> [!IMPORTANT]
+> **Pre-release for testing.** LGKeys has been tested on an LG G5. Other models may behave differently. Please [report problems](https://github.com/Mitsukiyukiii/LGKeys/issues) with your LGKeys version and TV model. Leave out network addresses and pairing keys.
 
-LGKeys is a Windows tray app that sets LG OLED TV brightness with a slider and hotkeys, then checks the level the TV reports. That is all it does today. For what might come next, see the [tentative ideas](IDEAS.md).
+LGKeys is a Windows tray app that adjusts your LG OLED TV’s brightness with a slider or keyboard shortcuts. It reads the brightness back from the TV to check that the change worked.
 
-**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** Parts of LGKeys are adapted from its code. If you want something finished, use LGTV Companion itself. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
+**Based on [LGTV Companion](https://github.com/JPersson77/LGTVCompanion) by Jörgen Persson.** Parts of LGKeys are adapted from its code. LGKeys is a separate project and is not affiliated with LG or LGTV Companion. See [Acknowledgments](#acknowledgments).
 
 ## Install and uninstall
 
-There is no published installer yet. When there is, it will be a normal setup wizard that needs no administrator rights:
+For 64-bit Windows 10 (version 2004 or later) and Windows 11, open [Releases](https://github.com/Mitsukiyukiii/LGKeys/releases) and look under **Assets**. If no build is listed yet, you can [build from source](#build).
+
+| Download | How to use it |
+| --- | --- |
+| **Setup** (`-setup-x64.exe`) | Recommended. Run the installer for your Windows account. LGKeys itself needs no administrator rights. |
+| **Portable** (`-portable-x64.zip`) | Extract the whole ZIP, keep the Licenses folder beside `LGKeys.exe`, and run the app. |
+
+Both downloads are unsigned. Windows may warn you or block the app.
+
+### Setup options
 
 - You choose where LGKeys is installed and where it saves its settings.
 - You can add [LGTV Companion](https://github.com/JPersson77/LGTVCompanion), which is off by default. It turns the TV on and off with the PC, and lets LGKeys control older TVs that have no encrypted connection. Setup uses its official winget package, and Windows asks for administrator approval for that part only.
@@ -21,7 +30,7 @@ Unfinished work happens on the [`dev` branch](https://github.com/Mitsukiyukiii/L
 
 ## Use
 
-Close any older copy before launching `LGKeys.exe`, which you currently have to [build yourself](#build).
+If another copy is running, right-click its tray icon and choose **Exit LGKeys** before opening `LGKeys.exe`.
 
 - Drag the slider or use the arrow keys. The TV follows when you pause or let go. LGKeys checks that the TV took the level and warns you if it did not. Use the cog to open or close Settings.
 - The slider snaps to steps of 10 by default. In **Settings → Options**, type a step from 1 to 100 or turn off **Snap slider** for a smooth track without ticks. Hold **Shift** while dragging to temporarily reverse snapping. Both ends stay reachable, and hotkeys keep their own steps.
@@ -80,7 +89,20 @@ You need Windows and:
 
 Then run `cargo build --release --locked` and open `target\release\LGKeys.exe`.
 
-The executable is unsigned, so Windows Smart App Control may block it. It can also block the build itself.
+### Versioning
+
+LGKeys uses `major.minor.patch`. A patch fixes a bug, a minor release adds
+compatible features, and a major release marks a compatibility break. The
+0.x series is still in development. Each published build gets a new number,
+including builds marked as pre-releases on GitHub.
+
+For maintainers, `./packaging/bump-version.ps1 minor -WhatIf` previews the
+next minor version. Use `major`, `minor` or `patch` without `-WhatIf` to
+update the Cargo manifest and lockfile. The app, Windows file properties,
+installer and portable ZIP use that version. The command never publishes
+anything or changes the download pinned in `install.ps1`.
+
+### Testing
 
 Run `cargo test --locked` for offline tests. Three more tests need a real TV that is on. They use a temporary folder instead of your saved TVs:
 

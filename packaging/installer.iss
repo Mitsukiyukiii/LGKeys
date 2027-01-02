@@ -9,6 +9,9 @@
 AppId={{F7A4944C-8782-41A7-97B2-02B660D28CAD}
 AppName=LGKeys
 AppVersion={#Version}
+VersionInfoVersion={#Version}.0
+VersionInfoTextVersion={#Version}
+VersionInfoProductTextVersion={#Version}
 AppPublisher=Mitsukiyukiii
 AppPublisherURL=https://github.com/Mitsukiyukiii/LGKeys
 DefaultDirName={autopf}\LGKeys
@@ -30,7 +33,7 @@ WizardStyle=modern
 CloseApplications=no
 
 [Messages]
-WelcomeLabel2=[name/ver] is not ready for release. Things will break or change.
+WelcomeLabel2=[name/ver] is a pre-release for testing. It lets you adjust your LG TV's brightness with a slider or keyboard shortcuts.%n%nYou can pair your TV directly in LGKeys. LGTV Companion is optional.
 ConfirmUninstall=Remove %1?
 
 [Tasks]

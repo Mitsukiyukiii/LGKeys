@@ -3,9 +3,15 @@ param([Parameter(Mandatory)] [string] $Exe, [string] $OutDir = 'dist')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 
-$cargoToml = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'Cargo.toml'))
-$version = [regex]::Match($cargoToml, '(?m)^version = "([^"]+)"').Groups[1].Value
-if (-not $version) { throw 'No version in Cargo.toml' }
+$manifest = Join-Path (Split-Path $PSScriptRoot -Parent) 'Cargo.toml'
+$metadata = cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Cannot read the LGKeys package version' }
+$version = ($metadata.packages | Where-Object name -eq 'LGKeys').version
+if (-not $version) { throw 'No LGKeys version in Cargo.toml' }
+$info = (Get-Item -LiteralPath $Exe).VersionInfo
+if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version -or $info.ProductName -ne 'LGKeys') {
+    throw "Expected LGKeys $version. Rebuild the executable before packaging."
+}
 
 $out = (New-Item -ItemType Directory -Force $OutDir).FullName
 $stage = Join-Path $out 'installer-stage'
